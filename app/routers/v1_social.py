@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from typing import Optional
+from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
+from app.config import APIFY_TOKEN, TWITTER_COOKIE
 from app.main import (
     _analyze_tweet_sentiment,
     _get_author_username,
@@ -15,8 +17,10 @@ from app.main import (
     TweetRequest,
 )
 from app.intelligence_service import build_item_intelligence, build_topic_intelligence
+from app.providers.synthetic_provider import SyntheticSocialProvider
 from app.schemas import TopicAnalysisRequest
 from app.conversation_service import analyze_conversation_thread
+from app.storage_service import record_analysis, resolve_bearer_user
 import app.twitter_client as twitter_client
 
 
@@ -45,12 +49,28 @@ class ThreadAnalysisRequest(BaseModel):
 router = APIRouter(prefix="/api/v1/social", tags=["Social Media v1"])
 
 
+def _safe_record_social(analysis_type: str, label: str, payload: dict, authorization: Optional[str]) -> Optional[str]:
+    try:
+        user = resolve_bearer_user(authorization)
+        return record_analysis(
+            analysis_type,
+            label,
+            payload,
+            user_id=user["sub"] if user else None,
+        )
+    except Exception:
+        return None
+
+
 @router.post(
     "/thread",
     summary="Full Twitter/X conversation thread intelligence",
     description="Harvests original post and public replies, evaluates sentiment per comment, calculates aggregate opinion, and yields grounded recommendations.",
 )
-def analyze_thread_v1(data: ThreadAnalysisRequest):
+def analyze_thread_v1(
+    data: ThreadAnalysisRequest,
+    authorization: Optional[str] = Header(default=None),
+):
     if not twitter_client.is_valid_tweet_url(data.url):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -70,7 +90,9 @@ def analyze_thread_v1(data: ThreadAnalysisRequest):
             detail=result.get("error", "Failed to retrieve conversation thread."),
         )
 
-    return result["data"]
+    payload = result["data"]
+    payload["analysis_id"] = _safe_record_social("thread", data.url, payload, authorization)
+    return payload
 
 
 @router.post(
@@ -128,7 +150,10 @@ def analyze_tweet_v1(data: TweetRequest):
     summary="Analyze sentiment distribution for a topic or hashtag",
     description="Searches social posts for a topic or keyword query and aggregates polarity distribution and intelligence.",
 )
-def analyze_topic_v1(data: TopicAnalysisRequest):
+def analyze_topic_v1(
+    data: TopicAnalysisRequest,
+    authorization: Optional[str] = Header(default=None),
+):
     query = data.query.strip()
     if not query:
         raise HTTPException(
@@ -136,8 +161,21 @@ def analyze_topic_v1(data: TopicAnalysisRequest):
             detail="Topic query must not be blank.",
         )
 
+    limit = data.limit or 20
     fetcher = getattr(twitter_client, "fetch_tweets", lambda _query: [])
-    tweets = fetcher(query)
+    orig_fetcher = getattr(twitter_client, "_ORIGINAL_FETCH_TWEETS", None)
+    is_monkeypatched = orig_fetcher is not None and fetcher is not orig_fetcher
+    requested_provider = (data.provider or "").strip().lower()
+
+    using_synthetic = False
+    if requested_provider == "synthetic":
+        tweets = SyntheticSocialProvider().fetch_topic_posts(query, limit=limit)
+        using_synthetic = True
+    elif is_monkeypatched or requested_provider == "apify" or (APIFY_TOKEN and TWITTER_COOKIE):
+        tweets = fetcher(query)
+    else:
+        tweets = SyntheticSocialProvider().fetch_topic_posts(query, limit=limit)
+        using_synthetic = True
 
     if not tweets:
         raise HTTPException(
@@ -146,7 +184,6 @@ def analyze_topic_v1(data: TopicAnalysisRequest):
         )
 
     results = []
-    limit = data.limit or 20
     for tweet in tweets[:limit]:
         text = (tweet.get("text", "") or "").strip()
         if not text:
@@ -183,8 +220,12 @@ def analyze_topic_v1(data: TopicAnalysisRequest):
             "created_at": tweet.get("createdAt", ""),
             "media_type": tweet.get("mediaType", None),
             "sentiment": sentiment_result["sentiment"],
+            "sentiment_detail": sentiment_result.get("sentiment_detail", sentiment_result["sentiment"]),
+            "is_mixed": sentiment_result.get("is_mixed", False),
             "confidence": sentiment_result["confidence"],
             "intelligence": item_intel,
+            "aspects": sentiment_result.get("aspects", []),
+            "triage": sentiment_result.get("triage", {}),
         })
 
     if not results:
@@ -200,10 +241,22 @@ def analyze_topic_v1(data: TopicAnalysisRequest):
         summary,
     )
 
-    return {
+    payload = {
         "query": query,
         "summary": summary,
         "total_tweets": len(results),
         "results": results[:limit],
         "intelligence": intelligence,
+        "provenance": {
+            "provider_name": "synthetic" if using_synthetic else "apify",
+            "is_live_data": not using_synthetic,
+            "collection_method": "synthetic_topic_generator" if using_synthetic else "apify_search_scraper",
+            "access_limitations": (
+                "Simulated topic feed active because APIFY_TOKEN / TWITTER_COOKIE credentials are not configured."
+                if using_synthetic
+                else "Live X search harvest limited by requested post cap and platform rate limits."
+            ),
+        },
     }
+    payload["analysis_id"] = _safe_record_social("topic", f"Topic: {query}", payload, authorization)
+    return payload

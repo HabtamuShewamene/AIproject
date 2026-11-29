@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from fastapi import APIRouter, HTTPException, status
+from typing import Optional
+from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.config import MAX_BATCH_SIZE
@@ -15,6 +16,7 @@ from app.schemas import (
     BatchPredictionResponse,
     SentimentPredictionResponse,
 )
+from app.storage_service import record_analysis, resolve_bearer_user
 
 router = APIRouter(prefix="/api/v1", tags=["Predictions v1"])
 
@@ -29,13 +31,29 @@ def predict_v1(data: TextRequest):
     return enhanced_sentiment_analysis(data.text)
 
 
+def _safe_record(analysis_type: str, label: str, payload: dict, authorization: Optional[str]) -> Optional[str]:
+    try:
+        user = resolve_bearer_user(authorization)
+        return record_analysis(
+            analysis_type,
+            label,
+            payload,
+            user_id=user["sub"] if user else None,
+        )
+    except Exception:
+        return None
+
+
 @router.post(
     "/predict/batch",
     response_model=BatchPredictionResponse,
     summary="Batch sentiment prediction",
     description=f"Processes an array of texts (max {MAX_BATCH_SIZE}) and returns item predictions with aggregated distribution.",
 )
-def predict_batch_v1(data: BatchPredictionRequest):
+def predict_batch_v1(
+    data: BatchPredictionRequest,
+    authorization: Optional[str] = Header(default=None),
+):
     if len(data.texts) > MAX_BATCH_SIZE:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -54,12 +72,19 @@ def predict_batch_v1(data: BatchPredictionRequest):
         if counts[sentiment] > 0
     }
 
-    return {
+    payload = {
         "total": total,
         "predictions": predictions,
         "summary": summary,
         "batch_latency_ms": batch_latency,
     }
+    payload["analysis_id"] = _safe_record(
+        "batch",
+        f"Batch ({total} items)",
+        payload,
+        authorization,
+    )
+    return payload
 
 
 class EvidenceRequest(BaseModel):
@@ -74,11 +99,12 @@ class EvidenceRequest(BaseModel):
         "sarcasm signals, keyword polarity, and confidence reasoning — alongside the standard prediction."
     ),
 )
-def predict_with_explanation(data: EvidenceRequest):
+def predict_with_explanation(
+    data: EvidenceRequest,
+    authorization: Optional[str] = Header(default=None),
+):
     result = enhanced_sentiment_analysis(data.text)
-    # evidence is already embedded by enhanced_sentiment_analysis (Phase 5 wiring)
-    # but re-expose it at the top level for clarity
-    return {
+    response_payload = {
         "text": data.text,
         "original_text": result.get("original_text", data.text),
         "translated_text": result.get("translated_text", data.text),
@@ -101,3 +127,10 @@ def predict_with_explanation(data: EvidenceRequest):
         "triage": result.get("triage", {}),
         "copilot": result.get("copilot", {}),
     }
+    response_payload["analysis_id"] = _safe_record(
+        "single",
+        data.text,
+        response_payload,
+        authorization,
+    )
+    return response_payload

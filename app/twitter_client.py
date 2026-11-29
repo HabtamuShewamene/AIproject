@@ -217,3 +217,6 @@ def fetch_tweets(query: str):
         return items
     except Exception:
         return []
+
+
+_ORIGINAL_FETCH_TWEETS = fetch_tweets

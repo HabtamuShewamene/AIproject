@@ -32,6 +32,7 @@ class SentimentPredictionResponse(BaseModel):
     probabilities: Dict[str, float] = Field(..., description="Raw probability distribution across classes")
     processing_status: str = Field(..., description="Execution status: ok, too_short, truncated, translation_failed")
     latency_ms: float = Field(..., ge=0.0, description="Inference latency in milliseconds")
+    analysis_id: Optional[str] = Field(default=None, description="Persisted workspace analysis record ID")
     intelligence: Optional[Dict[str, Any]] = Field(default=None, description="Enriched intelligence signals and explanations")
     evidence: Optional[Dict[str, Any]] = Field(default=None, description="Phase 5 structured evidence: sarcasm signals, keyword polarity, confidence reasoning")
     aria: Optional[Dict[str, Any]] = Field(default=None, description="Phase 6 ARIA semantic metadata for frontend assistive technology")
@@ -78,6 +79,10 @@ class TopicAnalysisRequest(BaseModel):
         ge=1,
         le=100,
         description="Maximum number of tweets to retrieve and evaluate",
+    )
+    provider: Optional[str] = Field(
+        default=None,
+        description="Optional social provider override ('apify' or 'synthetic')",
     )
 
 

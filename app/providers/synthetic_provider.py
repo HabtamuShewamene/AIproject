@@ -183,6 +183,84 @@ class SyntheticSocialProvider(SocialDataProvider):
             provenance=provenance,
         )
 
+    def fetch_topic_posts(self, query: str, limit: int = 20) -> List[dict]:
+        """Generate deterministic X posts tailored around a topic query when live scraper credentials are absent."""
+        clean_query = " ".join((query or "AI Platform").split())[:60]
+        templates = [
+            (
+                f"Testing {clean_query} in staging today — latency dropped by 45% and accuracy looks super promising! 🚀",
+                "eng_lead_maya", 184, 38, 14, 9, 9400, "positive",
+            ),
+            (
+                f"Honestly frustrated with {clean_query} pricing tiers after the surprise renewal hike. Canceling next week unless billing replies.",
+                "ops_dan", 142, 29, 24, 11, 7800, "negative",
+            ),
+            (
+                f"{clean_query} CSV export crashed with HTTP 500 twice during our morning audit. Needs an urgent hotfix.",
+                "qa_priya", 96, 17, 12, 4, 4100, "negative",
+            ),
+            (
+                f"Right, 'seamless {clean_query}' rollout — if seamless means 12 manual configuration steps on Friday night.",
+                "dev_carlos", 118, 22, 16, 7, 5200, "negative",
+            ),
+            (
+                f"{clean_query} documentation outlines webhook retries on days 1, 3, and 5 per v2 specification.",
+                "api_docs_bot", 21, 4, 1, 0, 1250, "neutral",
+            ),
+            (
+                f"The clean UI visuals for {clean_query} look great, but export responsiveness on Safari is noticeably slow.",
+                "ux_nadia", 67, 9, 8, 2, 2950, "mixed",
+            ),
+            (
+                f"Customer support for {clean_query} resolved our SSO SAML ticket inside 15 minutes — huge shoutout!",
+                "sec_tariq", 110, 15, 6, 3, 4600, "positive",
+            ),
+            (
+                f"Comparing {clean_query} alongside two enterprise alternatives ahead of Q4 budget sign-off.",
+                "finops_lee", 34, 5, 3, 1, 1820, "neutral",
+            ),
+            (
+                f"Love how transparent the {clean_query} confidence score breakdown is — helped win leadership buy-in immediately! ✨",
+                "data_amina", 159, 31, 11, 6, 6800, "positive",
+            ),
+            (
+                f"API token refresh on {clean_query} keeps returning 401 after 10 minutes for EU workspace tenants.",
+                "sre_henrik", 83, 19, 15, 5, 3700, "negative",
+            ),
+            (
+                f"Released weekly release notes covering {clean_query} rate limits and webhook payload schemas.",
+                "changelog_hq", 29, 6, 2, 0, 1490, "neutral",
+            ),
+            (
+                f"Real-time {clean_query} thread analysis caught an emerging billing backlash 2 hours before it trended!",
+                "comms_sara", 212, 44, 19, 12, 11300, "positive",
+            ),
+        ]
+
+        seed_offset = int(hashlib.md5(clean_query.lower().encode()).hexdigest(), 16) % len(templates)
+        rotated = templates[seed_offset:] + templates[:seed_offset]
+        total = max(1, min(limit, 50))
+        results: List[dict] = []
+        for idx in range(total):
+            tpl = rotated[idx % len(rotated)]
+            text, author, likes, rts, reps, quotes, views, _ = tpl
+            if idx >= len(rotated):
+                text = f"{text} (#{idx + 1})"
+            results.append({
+                "text": text,
+                "url": f"https://x.com/{author}/status/19000000{idx + 100}",
+                "author": {"username": author},
+                "likeCount": likes + (idx * 3),
+                "retweetCount": rts + idx,
+                "replyCount": reps,
+                "quoteCount": quotes,
+                "viewCount": views,
+                "bookmarkCount": max(1, likes // 4),
+                "createdAt": datetime.now(timezone.utc).isoformat(),
+                "mediaType": None,
+            })
+        return results
+
     def _extract_post_id(self, url: str) -> str:
         match = re.search(r"/status/(\d+)", url)
         return match.group(1) if match else "1827364591029384756"
