@@ -88,6 +88,15 @@ class TestOperationalHealthAndTelemetry:
         for path in required_paths:
             assert path in paths, f"Missing production endpoint in OpenAPI schema: {path}"
 
+    def test_http_security_headers_present_on_api_responses(self):
+        r = client.get("/health/ready")
+        assert r.status_code == 200
+        assert r.headers.get("X-Content-Type-Options") == "nosniff"
+        assert r.headers.get("X-Frame-Options") == "DENY"
+        assert r.headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+        assert r.headers.get("Cache-Control") == "no-store"
+        assert float(r.headers.get("X-Response-Time-Ms", -1)) >= 0
+
 
 # ---------------------------------------------------------------------------
 # 2. Complete End-to-End Business Journeys

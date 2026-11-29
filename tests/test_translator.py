@@ -94,3 +94,51 @@ def test_unicode_script_detectors():
     assert translator.is_japanese("こんにちは") is True
     assert translator.is_japanese("Hello") is False
 
+
+def test_offline_sentiment_fallback_on_rate_limit(monkeypatch):
+    class RateLimitTranslator:
+        def __init__(self, source, target):
+            pass
+
+        def translate(self, _text):
+            raise RuntimeError("429 Too Many Requests")
+
+    monkeypatch.setattr(translator, "GoogleTranslator", RateLimitTranslator)
+
+    am_text, am_lang = translator.translate_to_english("አገልግሎቱ በጣም መጥፎ ነው፣ አይሰራም")
+    assert am_lang == "am"
+    assert "very bad" in am_text
+    assert "not working" in am_text
+
+    monkeypatch.setattr(translator, "safe_detect", lambda _text: "es")
+    es_text, es_lang = translator.translate_to_english("El servicio es terrible y no funciona")
+    assert es_lang == "es"
+    assert "terrible" in es_text
+    assert "not working" in es_text
+
+
+def test_lru_cache_prevents_duplicate_backend_calls(monkeypatch):
+    calls = {"count": 0}
+
+    class CountingTranslator:
+        def __init__(self, source, target):
+            pass
+
+        def translate(self, text):
+            calls["count"] += 1
+            return f"translated:{text}"
+
+    translator._translate_via_google_cached.cache_clear()
+    monkeypatch.setattr(translator, "_ORIGINAL_GOOGLE_TRANSLATOR", CountingTranslator)
+    monkeypatch.setattr(translator, "GoogleTranslator", CountingTranslator)
+    monkeypatch.setattr(translator, "safe_detect", lambda _text: "es")
+
+    try:
+        first, lang1 = translator.translate_to_english("El producto es rápido y estable")
+        second, lang2 = translator.translate_to_english("El producto es rápido y estable")
+        assert first == second == "translated:El producto es rápido y estable"
+        assert lang1 == lang2 == "es"
+        assert calls["count"] == 1
+    finally:
+        translator._translate_via_google_cached.cache_clear()
+
