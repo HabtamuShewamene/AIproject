@@ -38,7 +38,11 @@ credentials/
 # Local state, databases, dumps, and backups.
 *.sqlite
 *.sqlite3
+*.sqlite-shm
+*.sqlite-wal
 *.db
+*.db-shm
+*.db-wal
 *.dump
 *.bak
 *.backup
