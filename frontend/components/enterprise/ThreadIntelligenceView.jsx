@@ -12,7 +12,10 @@ import {
   Sparkles,
   ExternalLink,
   Layers,
+  Download,
 } from "lucide-react";
+
+const API = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 const SENTIMENT_STYLE = {
   positive: { color: "#16A36A", bg: "bg-[#16A36A]/15", text: "text-[#16A36A]", border: "border-[#16A36A]/35" },
@@ -38,13 +41,31 @@ export default function ThreadIntelligenceView({ threadData, onSelectForCopilot 
               <Info size={14} aria-hidden="true" />
               Data Collection Provenance & Coverage Disclosure
             </h2>
-            <div className="flex items-center gap-2 text-[11px] font-mono">
+            <div className="flex items-center gap-2 text-[11px] font-mono flex-wrap">
               <span className="px-2 py-0.5 rounded bg-[#090D12] border border-[#202A36] text-[#F7F9F9]">
                 Provider: {provenance.provider_name}
               </span>
               <span className="px-2 py-0.5 rounded bg-[#090D12] border border-[#202A36] text-[#1D9BF0]">
                 {provenance.replies_collected} / {provenance.total_replies_on_x} replies ({provenance.coverage_percentage}%)
               </span>
+              {threadData.analysis_id && (
+                <>
+                  <a
+                    href={`${API}/api/v1/workspace/history/${threadData.analysis_id}/export?format=csv`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#090D12] border border-[#202A36] text-[#F7F9F9] hover:border-[#1D9BF0]"
+                  >
+                    <Download size={11} aria-hidden="true" />
+                    <span>CSV</span>
+                  </a>
+                  <a
+                    href={`${API}/api/v1/workspace/history/${threadData.analysis_id}/export?format=json`}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#090D12] border border-[#202A36] text-[#F7F9F9] hover:border-[#1D9BF0]"
+                  >
+                    <Download size={11} aria-hidden="true" />
+                    <span>JSON</span>
+                  </a>
+                </>
+              )}
             </div>
           </div>
           <p className="text-xs text-[#8899A6]">
@@ -199,7 +220,8 @@ export default function ThreadIntelligenceView({ threadData, onSelectForCopilot 
               <div className="flex flex-wrap gap-1.5">
                 {topic_intelligence.topics.map((t, idx) => (
                   <span key={idx} className="px-2 py-0.5 rounded-full text-[10px] bg-[#090D12] border border-[#202A36] text-[#8899A6] font-mono">
-                    {t.name} ({t.volume})
+                    {t.name} ({t.volume}
+                    {t.sentiment_split ? ` · -${t.sentiment_split.negative}%/+${t.sentiment_split.positive}%` : ""})
                   </span>
                 ))}
               </div>
@@ -237,6 +259,16 @@ export default function ThreadIntelligenceView({ threadData, onSelectForCopilot 
                         <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold capitalize ${st.bg} ${st.text}`}>
                           {rep.sentiment}
                         </span>
+                        {rep.is_mixed && (
+                          <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-300 font-semibold">
+                            Mixed
+                          </span>
+                        )}
+                        {rep.emotion && (
+                          <span className="text-[10px] text-[#71767B] block mt-0.5">
+                            {rep.emotion}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap font-mono text-white">
                         {((rep.confidence || 0) * 100).toFixed(1)}%

@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Zap,
   Upload,
@@ -7,6 +7,10 @@ import {
   Scale,
   Sparkles,
   AlertTriangle,
+  Globe2,
+  History,
+  Download,
+  Tag,
 } from "lucide-react";
 
 import AspectRadar from "@/components/enterprise/AspectRadar";
@@ -15,6 +19,8 @@ import CopilotDrawer from "@/components/enterprise/CopilotDrawer";
 import BatchDataHub from "@/components/enterprise/BatchDataHub";
 import BenchmarkView from "@/components/enterprise/BenchmarkView";
 import ThreadIntelligenceView from "@/components/enterprise/ThreadIntelligenceView";
+import TopicMonitorView from "@/components/enterprise/TopicMonitorView";
+import WorkspaceView from "@/components/enterprise/WorkspaceView";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -44,7 +50,7 @@ const QUICK_TEST_SAMPLES = [
 const SAMPLE_THREAD_URL = "https://x.com/techcorp/status/1827364591029384756";
 
 export default function HomePage() {
-  const [activeMainTab, setActiveMainTab] = useState("realtime"); // 'realtime' | 'batch' | 'copilot' | 'benchmark'
+  const [activeMainTab, setActiveMainTab] = useState("realtime"); // 'realtime' | 'topic' | 'batch' | 'copilot' | 'benchmark' | 'workspace'
   const [mode, setMode] = useState("tweet"); // default to Twitter/X URL as per blueprint
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -54,8 +60,60 @@ export default function HomePage() {
   const [touched, setTouched] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
 
+  const [authToken, setAuthToken] = useState(null);
+  const [workspaceUser, setWorkspaceUser] = useState(null);
+  const [openAlertsCount, setOpenAlertsCount] = useState(0);
+
   const inputRef = useRef(null);
   const [copilotSubject, setCopilotSubject] = useState(null);
+
+  const syncOpenAlerts = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/api/v1/workspace/summary`);
+      if (res.ok) {
+        const data = await res.json();
+        setOpenAlertsCount(Number(data.open_alerts || 0));
+      }
+    } catch {
+      // Non-blocking background sync
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      const savedToken = window.localStorage.getItem("x_intel_token");
+      const savedUser = window.localStorage.getItem("x_intel_user");
+      if (savedToken && savedUser) {
+        setAuthToken(savedToken);
+        setWorkspaceUser(JSON.parse(savedUser));
+      }
+    } catch {
+      // Ignore storage failures
+    }
+    syncOpenAlerts();
+  }, [syncOpenAlerts]);
+
+  const handleAuthSuccess = (token, userObj) => {
+    setAuthToken(token);
+    setWorkspaceUser(userObj);
+    try {
+      window.localStorage.setItem("x_intel_token", token);
+      window.localStorage.setItem("x_intel_user", JSON.stringify(userObj));
+    } catch {
+      // Ignore storage failures
+    }
+  };
+
+  const handleLogout = () => {
+    setAuthToken(null);
+    setWorkspaceUser(null);
+    try {
+      window.localStorage.removeItem("x_intel_token");
+      window.localStorage.removeItem("x_intel_user");
+    } catch {
+      // Ignore storage failures
+    }
+  };
 
   const isInputInvalid = (() => {
     const trimmed = input.trim();
@@ -90,10 +148,13 @@ export default function HomePage() {
     setThreadResult(null);
 
     try {
+      const reqHeaders = { "Content-Type": "application/json" };
+      if (authToken) reqHeaders.Authorization = `Bearer ${authToken}`;
+
       if (mode === "text") {
         const res = await fetch(`${API}/api/v1/predict/explain`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: reqHeaders,
           body: JSON.stringify({ text: input }),
         });
         const data = await res.json();
@@ -105,7 +166,7 @@ export default function HomePage() {
       } else {
         const res = await fetch(`${API}/api/v1/social/thread`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: reqHeaders,
           body: JSON.stringify({
             url: input.trim(),
             max_replies: 50,
@@ -128,6 +189,7 @@ export default function HomePage() {
         const analyzedCount = data.public_opinion?.total_analyzed_comments ?? 0;
         setStatusAnnouncement(`Thread intelligence complete: ${analyzedCount} replies analyzed, overall stance ${data.public_opinion?.overall_stance || "ready"}.`);
       }
+      syncOpenAlerts();
 
       setTimeout(() => {
         const el = document.getElementById("results-section");
@@ -153,9 +215,11 @@ export default function HomePage() {
     setThreadResult(null);
 
     try {
+      const reqHeaders = { "Content-Type": "application/json" };
+      if (authToken) reqHeaders.Authorization = `Bearer ${authToken}`;
       const res = await fetch(`${API}/api/v1/predict/explain`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: reqHeaders,
         body: JSON.stringify({ text: sample.text }),
       });
       const data = await res.json();
@@ -163,6 +227,7 @@ export default function HomePage() {
       data.analysisType = "text";
       setResult(data);
       setCopilotSubject(data);
+      syncOpenAlerts();
       setStatusAnnouncement(`Sample analyzed: ${data.sentiment} sentiment.`);
     } catch (err) {
       setError(err.message);
@@ -217,12 +282,19 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Model Status & Calibration Badge */}
-          <div className="flex items-center gap-3 text-xs">
+          {/* Model Status & Workspace Account Badge */}
+          <div className="flex items-center gap-2.5 text-xs flex-wrap">
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#151C25] border border-[#202A36] text-[#8899A6] font-mono text-[11px]">
               <span className="h-2 w-2 rounded-full bg-[#16A36A] animate-pulse" aria-hidden="true" />
-              <span>BERT-Social-v2 · ECE 0.037 Calibrated</span>
+              <span>Stage-C++ · ECE 0.040 Calibrated</span>
             </div>
+            <button
+              type="button"
+              onClick={() => setActiveMainTab("workspace")}
+              className="px-3 py-1 rounded-full bg-[#151C25] border border-[#202A36] hover:border-[#1D9BF0]/50 text-[11px] text-[#F7F9F9] transition-all"
+            >
+              {workspaceUser ? `${workspaceUser.full_name} (${workspaceUser.role})` : "Workspace Sign In"}
+            </button>
           </div>
         </div>
 
@@ -233,9 +305,11 @@ export default function HomePage() {
         >
           {[
             { id: "realtime", label: "Live Post & Conversation Analysis", icon: Zap },
+            { id: "topic", label: "Topic & Keyword Monitor", icon: Globe2 },
             { id: "batch", label: "Batch & CSV Data Hub", icon: Upload },
             { id: "copilot", label: "AI Recommendations & Copilot", icon: Bot },
             { id: "benchmark", label: "A/B Brand Compare", icon: Scale },
+            { id: "workspace", label: "Workspace History & Alerts", icon: History, badge: openAlertsCount },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeMainTab === tab.id;
@@ -253,6 +327,11 @@ export default function HomePage() {
               >
                 <Icon size={14} aria-hidden="true" />
                 <span>{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono bg-[#D65353]/20 text-[#D65353]">
+                    {tab.badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -453,15 +532,37 @@ export default function HomePage() {
                       </span>
                     </div>
                     <span className="text-[11px] text-yellow-200/80">
-                      Empirical calibration: 90%+ confidence tier achieves 94.0% accuracy vs 55.5% below 70%.
+                      Empirical calibration: 90%+ confidence tier achieves 97.8% accuracy vs 62.8% below 70%.
                     </span>
+                  </div>
+                )}
+
+                {/* Language / Translation Banner when non-English */}
+                {result.language && result.language !== "en" && (
+                  <div className="glass-card p-3.5 border border-[#1D9BF0]/30 bg-[#1D9BF0]/5 text-xs space-y-1">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="font-semibold text-[#1D9BF0] flex items-center gap-1.5">
+                        <Globe2 size={14} aria-hidden="true" />
+                        Multilingual Pipeline · Detected {result.language.toUpperCase()} ({result.language_status})
+                      </span>
+                      {result.language_status === "translation_failed" && (
+                        <span className="text-yellow-300 font-medium">
+                          Upstream translation degraded — scored original input directly.
+                        </span>
+                      )}
+                    </div>
+                    {result.translated_text && result.translated_text !== result.original_text && (
+                      <p className="text-[#8899A6]">
+                        Analyzed English translation: <span className="text-white">&ldquo;{result.translated_text}&rdquo;</span>
+                      </p>
+                    )}
                   </div>
                 )}
 
                 {/* 3. Main Polarity & Metrics Card */}
                 <section aria-labelledby="classification-heading" className="glass-card p-6 space-y-4">
                   <div className="flex items-center justify-between flex-wrap gap-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5 flex-wrap">
                       <h2 id="classification-heading" className="font-bold text-lg text-white">Sentiment Classification</h2>
                       <span
                         className="px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider"
@@ -469,19 +570,40 @@ export default function HomePage() {
                       >
                         {result.sentiment}
                       </span>
+                      {result.is_mixed && (
+                        <span className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          Mixed Polarity
+                        </span>
+                      )}
+                      {result.intelligence?.emotion?.primary && (
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#090D12] border border-[#202A36] text-[#F7F9F9]">
+                          Emotion: {result.intelligence.emotion.primary}
+                        </span>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCopilotSubject(result);
-                        setActiveMainTab("copilot");
-                      }}
-                      className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[#1D9BF0]/15 hover:bg-[#1D9BF0]/25 text-[#1D9BF0] font-semibold border border-[#1D9BF0]/30 transition-all"
-                    >
-                      <Bot size={14} aria-hidden="true" />
-                      <span>Ask Copilot to Draft Reply →</span>
-                    </button>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {result.analysis_id && (
+                        <a
+                          href={`${API}/api/v1/workspace/history/${result.analysis_id}/export?format=csv`}
+                          className="flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg bg-[#090D12] border border-[#202A36] text-[#F7F9F9] hover:border-[#1D9BF0]"
+                        >
+                          <Download size={13} aria-hidden="true" />
+                          <span>Export CSV</span>
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCopilotSubject(result);
+                          setActiveMainTab("copilot");
+                        }}
+                        className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[#1D9BF0]/15 hover:bg-[#1D9BF0]/25 text-[#1D9BF0] font-semibold border border-[#1D9BF0]/30 transition-all"
+                      >
+                        <Bot size={14} aria-hidden="true" />
+                        <span>Ask Copilot to Draft Reply →</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Confidence Bar */}
@@ -543,15 +665,47 @@ export default function HomePage() {
                 {/* 4. Aspect-Based Breakdown */}
                 {result.aspects && <AspectRadar aspects={result.aspects} />}
 
+                {/* 4b. Dual-Polarity Mixed Contrast Segments */}
+                {result.is_mixed && result.mixed_breakdown && (
+                  <section aria-labelledby="mixed-heading" className="glass-card p-5 space-y-3 border-l-4 border-l-amber-400">
+                    <h2 id="mixed-heading" className="text-sm font-semibold text-white">
+                      Mixed Sentiment Clause Decomposition ({result.mixed_breakdown.contrast_marker || "contrast"})
+                    </h2>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 rounded-xl bg-[#090D12] border border-[#16A36A]/30 space-y-1">
+                        <span className="text-[10px] uppercase font-bold text-[#16A36A] block">Positive Driver(s)</span>
+                        <p className="text-[#F7F9F9]">
+                          {(result.mixed_breakdown.positive_segments || []).join(" · ") || "Positive clause signal"}
+                        </p>
+                      </div>
+                      <div className="p-3 rounded-xl bg-[#090D12] border border-[#D65353]/30 space-y-1">
+                        <span className="text-[10px] uppercase font-bold text-[#D65353] block">Negative Driver(s)</span>
+                        <p className="text-[#F7F9F9]">
+                          {(result.mixed_breakdown.negative_segments || []).join(" · ") || "Negative clause signal"}
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
                 {/* 5. Explainability & Sarcasm Signals */}
                 {result.evidence && <EvidencePanelInline evidence={result.evidence} />}
+
+                {/* 6. Social & Business Entities */}
+                {result.intelligence?.entities && (
+                  <EntitiesPanel entities={result.intelligence.entities} />
+                )}
               </div>
             )}
           </div>
         )}
 
+        {activeMainTab === "topic" && (
+          <TopicMonitorView authToken={authToken} onSelectForCopilot={handleSelectRowForCopilot} />
+        )}
+
         {activeMainTab === "batch" && (
-          <BatchDataHub onSelectRowForCopilot={handleSelectRowForCopilot} />
+          <BatchDataHub onSelectRowForCopilot={handleSelectRowForCopilot} authToken={authToken} />
         )}
 
         {activeMainTab === "copilot" && (
@@ -581,8 +735,54 @@ export default function HomePage() {
         )}
 
         {activeMainTab === "benchmark" && <BenchmarkView />}
+
+        {activeMainTab === "workspace" && (
+          <WorkspaceView
+            authToken={authToken}
+            user={workspaceUser}
+            onAuthSuccess={handleAuthSuccess}
+            onLogout={handleLogout}
+          />
+        )}
       </main>
     </div>
+  );
+}
+
+function EntitiesPanel({ entities }) {
+  const groups = [
+    { label: "Companies", items: entities.companies || [] },
+    { label: "Products", items: entities.products || [] },
+    { label: "@Mentions", items: entities.mentions || [] },
+    { label: "#Hashtags", items: entities.hashtags || [] },
+    { label: "$Cashtags", items: entities.cashtags || [] },
+    { label: "People", items: entities.people || [] },
+    { label: "Locations", items: entities.locations || [] },
+  ].filter((g) => g.items.length > 0);
+
+  if (groups.length === 0) return null;
+
+  return (
+    <section aria-labelledby="entities-heading" className="glass-card p-5 space-y-3">
+      <h2 id="entities-heading" className="text-sm font-semibold text-[#F7F9F9] flex items-center gap-2">
+        <Tag size={15} className="text-[#1D9BF0]" aria-hidden="true" />
+        Extracted Social &amp; Business Entities
+      </h2>
+      <div className="flex flex-wrap gap-3">
+        {groups.map((g) => (
+          <div key={g.label} className="p-2.5 rounded-xl bg-[#090D12] border border-[#202A36] space-y-1">
+            <span className="text-[10px] uppercase font-bold text-[#71767B] block">{g.label}</span>
+            <div className="flex flex-wrap gap-1.5">
+              {g.items.map((item) => (
+                <span key={item} className="px-2 py-0.5 rounded bg-[#151C25] border border-[#202A36] text-xs font-mono text-[#1D9BF0]">
+                  {item}
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 

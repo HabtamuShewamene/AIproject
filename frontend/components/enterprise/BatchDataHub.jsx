@@ -55,32 +55,106 @@ const PRELOADED_DATASETS = [
   },
 ];
 
-export default function BatchDataHub({ onSelectRowForCopilot }) {
+export default function BatchDataHub({ onSelectRowForCopilot, authToken }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [chunkStatus, setChunkStatus] = useState("");
+  const [errorMsg, setErrorMsg] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterSentiment, setFilterSentiment] = useState("all");
   const [summary, setSummary] = useState(null);
 
+  const parseCsvRows = (rawContent) => {
+    const rows = [];
+    let currentField = "";
+    let currentRow = [];
+    let inQuotes = false;
+
+    for (let i = 0; i < rawContent.length; i += 1) {
+      const ch = rawContent[i];
+      const next = rawContent[i + 1];
+      if (inQuotes) {
+        if (ch === '"' && next === '"') {
+          currentField += '"';
+          i += 1;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          currentField += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        currentRow.push(currentField.trim());
+        currentField = "";
+      } else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && next === "\n") i += 1;
+        currentRow.push(currentField.trim());
+        if (currentRow.some((cell) => cell.length > 0)) rows.push(currentRow);
+        currentRow = [];
+        currentField = "";
+      } else {
+        currentField += ch;
+      }
+    }
+    if (currentField.length > 0 || currentRow.length > 0) {
+      currentRow.push(currentField.trim());
+      if (currentRow.some((cell) => cell.length > 0)) rows.push(currentRow);
+    }
+
+    if (rows.length === 0) return [];
+    const headerCandidates = ["text", "tweet", "comment", "review", "feedback", "body", "content"];
+    const firstRowLower = rows[0].map((c) => c.toLowerCase());
+    let textColIdx = firstRowLower.findIndex((h) => headerCandidates.includes(h));
+    const hasHeader = textColIdx !== -1;
+    if (!hasHeader) textColIdx = 0;
+
+    return (hasHeader ? rows.slice(1) : rows)
+      .map((r) => (r[textColIdx] || "").trim())
+      .filter((t) => t.length >= 3);
+  };
+
   const processTexts = async (textsArray) => {
     setLoading(true);
-    setProgress(15);
-    try {
-      const res = await fetch(`${API}/api/v1/predict/batch`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ texts: textsArray.slice(0, 50) }),
-      });
-      setProgress(75);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Batch prediction failed");
+    setErrorMsg(null);
+    setProgress(5);
+    const chunkSize = 50;
+    const chunks = [];
+    for (let i = 0; i < textsArray.length; i += chunkSize) {
+      chunks.push(textsArray.slice(i, i + chunkSize));
+    }
 
-      setItems(data.predictions);
-      setSummary(data.summary);
-      setProgress(100);
+    try {
+      const allPredictions = [];
+      const headers = { "Content-Type": "application/json" };
+      if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+      for (let i = 0; i < chunks.length; i += 1) {
+        setChunkStatus(`Processing batch ${i + 1} of ${chunks.length} (${allPredictions.length}/${textsArray.length} rows)...`);
+        const res = await fetch(`${API}/api/v1/predict/batch`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ texts: chunks[i] }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Batch prediction failed");
+        allPredictions.push(...(data.predictions || []));
+        setProgress(Math.round(((i + 1) / chunks.length) * 100));
+      }
+
+      const total = allPredictions.length || 1;
+      const countOf = (s) => allPredictions.filter((p) => p.sentiment === s).length;
+      setItems(allPredictions);
+      setSummary({
+        positive: Number(((countOf("positive") / total) * 100).toFixed(2)),
+        negative: Number(((countOf("negative") / total) * 100).toFixed(2)),
+        neutral: Number(((countOf("neutral") / total) * 100).toFixed(2)),
+        mixed: allPredictions.filter((p) => p.is_mixed).length,
+      });
+      setChunkStatus("");
     } catch (err) {
-      alert(`Error processing batch: ${err.message}`);
+      setErrorMsg(`Error processing batch: ${err.message}`);
     } finally {
       setLoading(false);
     }
@@ -94,32 +168,38 @@ export default function BatchDataHub({ onSelectRowForCopilot }) {
     reader.onload = (event) => {
       const content = event.target?.result;
       if (typeof content !== "string") return;
-      const lines = content
-        .split(/\r?\n/)
-        .map((l) => l.trim().replace(/^["']|["']$/g, ""))
-        .filter((l) => l.length >= 3);
+      const lines = parseCsvRows(content);
       if (lines.length > 0) {
         processTexts(lines);
       } else {
-        alert("No valid text lines found in file.");
+        setErrorMsg("No valid text entries (>= 3 characters) found in uploaded CSV/TXT file.");
       }
     };
     reader.readAsText(file);
   };
 
+  const csvSafe = (val) => {
+    const s = String(val ?? "");
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+
   const handleExportCSV = () => {
     if (items.length === 0) return;
-    const header = ["Text", "Sentiment", "Confidence", "Urgency", "Intent", "Aspects"];
+    const header = ["Text", "Sentiment", "Mixed", "Emotion", "Confidence", "Urgency", "Intent", "Aspects"];
     const rows = items.map((p) => {
       const aspectsStr = (p.aspects || []).map((a) => a.label).join("; ");
       const triage = p.triage || {};
+      const emotion = p.intelligence?.emotion?.primary || "Neutral";
       return [
-        `"${(p.text || "").replace(/"/g, '""')}"`,
+        csvSafe(p.text || ""),
         p.sentiment,
+        p.is_mixed ? "yes" : "no",
+        emotion,
         (p.confidence * 100).toFixed(1) + "%",
         triage.urgency || "Standard",
-        `"${triage.intent || ""}"`,
-        `"${aspectsStr}"`,
+        csvSafe(triage.intent || ""),
+        csvSafe(aspectsStr),
       ];
     });
 
@@ -132,6 +212,7 @@ export default function BatchDataHub({ onSelectRowForCopilot }) {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const filteredItems = items.filter((item) => {
@@ -189,7 +270,7 @@ export default function BatchDataHub({ onSelectRowForCopilot }) {
         {loading && (
           <div className="space-y-1.5 pt-2">
             <div className="flex justify-between text-xs text-[#8899A6]">
-              <span>Vectorizing & inferencing batch...</span>
+              <span>{chunkStatus || "Vectorizing & inferencing batch..."}</span>
               <span>{progress}%</span>
             </div>
             <div className="h-2 w-full bg-[#090D12] rounded-full overflow-hidden border border-[#202A36]">
@@ -198,6 +279,13 @@ export default function BatchDataHub({ onSelectRowForCopilot }) {
                 style={{ width: `${progress}%` }}
               />
             </div>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div role="alert" className="text-xs text-[#D65353] flex items-center gap-1.5 pt-1 font-medium">
+            <AlertTriangle size={13} aria-hidden="true" />
+            <span>{errorMsg}</span>
           </div>
         )}
       </div>
@@ -271,16 +359,17 @@ export default function BatchDataHub({ onSelectRowForCopilot }) {
             <table className="w-full text-left text-xs">
               <thead className="bg-[#090D12] text-[#71767B] border-b border-[#202A36] uppercase text-[10px] font-mono">
                 <tr>
-                  <th className="py-2.5 px-3">Feedback Text</th>
-                  <th className="py-2.5 px-3">Sentiment</th>
-                  <th className="py-2.5 px-3">Confidence</th>
-                  <th className="py-2.5 px-3">Urgency & Intent</th>
-                  <th className="py-2.5 px-3 text-right">Action</th>
+                  <th scope="col" className="py-2.5 px-3">Feedback Text</th>
+                  <th scope="col" className="py-2.5 px-3">Sentiment &amp; Emotion</th>
+                  <th scope="col" className="py-2.5 px-3">Confidence</th>
+                  <th scope="col" className="py-2.5 px-3">Urgency &amp; Intent</th>
+                  <th scope="col" className="py-2.5 px-3 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#202A36] text-[#8899A6]">
                 {filteredItems.map((row, idx) => {
                   const triage = row.triage || {};
+                  const emotionLabel = row.intelligence?.emotion?.primary;
                   return (
                     <tr key={idx} className="hover:bg-white/[0.02] transition-colors">
                       <td className="py-3 px-3 max-w-xs md:max-w-md truncate text-white">
@@ -298,6 +387,16 @@ export default function BatchDataHub({ onSelectRowForCopilot }) {
                         >
                           {row.sentiment}
                         </span>
+                        {row.is_mixed && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-300 font-semibold">
+                            Mixed
+                          </span>
+                        )}
+                        {emotionLabel && (
+                          <span className="text-[10px] text-[#71767B] block mt-0.5">
+                            {emotionLabel}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 font-mono text-white">
                         {(row.confidence * 100).toFixed(1)}%
