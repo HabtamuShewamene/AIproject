@@ -1,0 +1,31 @@
+{
+  "seed": 42,
+  "label_map": {
+    "0": "negative",
+    "1": "neutral",
+    "2": "positive"
+  },
+  "domain_examples_unique": {
+    "0": 150,
+    "1": 120,
+    "2": 100
+  },
+  "train_rows": 1792,
+  "train_label_counts": {
+    "0": 640,
+    "1": 592,
+    "2": 560
+  },
+  "val_rows": 254,
+  "val_label_counts": {
+    "0": 90,
+    "1": 84,
+    "2": 80
+  },
+  "held_out_firewall_size": 15848,
+  "zero_overlap_verified": true,
+  "sha256": {
+    "stage_c_train.csv": "72c6196dc030f688659e6d361f9ac17f1751fe54c2b0340b82112ba5fecbc602",
+    "stage_c_val.csv": "e3997d4ed6a36bbc900b87f1d036af58efa2cb43dbcc4ef8e26ee95213ec767f"
+  }
+}

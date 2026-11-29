@@ -3,7 +3,8 @@ data/processed/*.csv
 data/external/*.csv
 !data/external/modern_holdout_template.csv
 models/*.pkl
-models/bert_sentiment/
+models/bert_sentiment*/
+models/stage_*/
 sentiment-api/
 .venv/
 .uv-cache/
