@@ -83,6 +83,9 @@ def extract_sarcasm_evidence(text: str) -> Dict[str, Any]:
     matched_patterns = [p for p in _SARCASM_PATTERNS if p in lower]
     matched_contrasts = [m for m in _CONTRAST_MARKERS if re.search(rf"\b{re.escape(m)}\b", lower)]
     matched_hyperbole = [h for h in _HYPERBOLE_MARKERS if h in lower]
+    rule_sarcasm = bool(contains_sarcasm(lower))
+    if rule_sarcasm and not matched_patterns:
+        matched_patterns.append("contextual_irony_pattern")
 
     exclamation_count = text.count("!")
     question_exclamation = "?!" in text or "!?" in text
@@ -91,6 +94,7 @@ def extract_sarcasm_evidence(text: str) -> Dict[str, Any]:
 
     is_sarcastic = bool(
         matched_patterns
+        or rule_sarcasm
         or (matched_contrasts and matched_hyperbole)
         or (exclamation_count >= 2 and matched_contrasts)
     )

@@ -80,8 +80,8 @@ def compute_metrics(prediction) -> Dict[str, float]:
 
 
 def run_stage_c(
-    epochs: int = 3,
-    learning_rate: float = 1.5e-5,
+    epochs: int = 2,
+    learning_rate: float = 1.3e-5,
     batch_size: int = 16,
     eval_tweeteval_test: bool = True,
 ) -> dict:
@@ -117,7 +117,7 @@ def run_stage_c(
         lr_scheduler_type="cosine",
         warmup_steps=30,
         per_device_train_batch_size=batch_size,
-        per_device_eval_batch_size=32,
+        per_device_eval_batch_size=64,
         num_train_epochs=epochs,
         weight_decay=0.01,
         label_smoothing_factor=0.05,
@@ -168,7 +168,7 @@ def run_stage_c(
     tweeteval_test_path = DATA_DIR / "test.csv"
     if eval_tweeteval_test and tweeteval_test_path.is_file():
         te_test_df = load_stage_c_split(tweeteval_test_path)
-        te_test_ds = tokenize_frame(te_test_df, tokenizer, max_length=128)
+        te_test_ds = tokenize_frame(te_test_df, tokenizer, max_length=MAX_LENGTH)
         te_out = trainer.predict(te_test_ds)
         te_preds = te_out.predictions.argmax(-1)
         report["tweet_eval_test"] = classification_report(
@@ -195,8 +195,8 @@ def run_stage_c(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run Stage-C enterprise domain adaptation.")
-    parser.add_argument("--epochs", type=int, default=3)
-    parser.add_argument("--lr", type=float, default=1.5e-5)
+    parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--lr", type=float, default=1.3e-5)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--skip-tweeteval-test", action="store_true")
     args = parser.parse_args()

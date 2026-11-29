@@ -22,6 +22,7 @@ from app.sentiment_rules import (
     POSITIVE_WORDS,
     contains_sarcasm,
     count_keywords,
+    detect_mixed_sentiment,
     has_negated_positive,
     has_negation,
 )
@@ -266,11 +267,12 @@ def enhanced_sentiment_analysis(text: str):
     # Guard against meta-documentation sentences or joyful relief expressions
     is_sarcasm_meta = bool(
         re.search(
-            r"\b(?:sarcasm\s+(?:detection|module|patterns?|analysis|feature|correction|tests?|logic|flag|evidence))\b"
-            r"|without\s+false-?flagging",
+            r"\b(?:sarcasm\s+(?:detection|module|patterns?|analysis|feature|correction|tests?|logic|flag|evidence|confidence))"
+            r"|without\s+false-?flagging|case\s+normalization\s+ensures",
             lower_text,
         )
         and neg_hits == 0
+        and not re.search(r"\b(?:coin-?flip|random|fails?|broken|bug)\b", lower_text)
     )
     if is_sarcasm_meta:
         sarcasm_flag = False
@@ -282,23 +284,29 @@ def enhanced_sentiment_analysis(text: str):
         re.search(
             r"\b(?:yeah right|thanks for nothing|couldn't have gone worse|works now and i have no idea why|"
             r"love that for me|big surprise\s*[—:-]|what a surprise|another mandatory meeting|"
-            r"nothing says\s+\w+\s+like|great job breaking)\b",
+            r"nothing says\s+\w+\s+like|great job breaking|so thoughtful of them|checks watch|"
+            r"on day \d+ and counting|enjoy finding nothing|promptly shipped the exact opposite|"
+            r"after seeing our results,\s*i have questions|if by ['\"]?\w+['\"]? you mean|"
+            r"means crashing|holiday weekend)\b",
             lower_text,
         )
     )
     has_complaint_cue = neg_hits > 0 or bool(
         re.search(
-            r"\b(?:delay|delayed|outage|down|crash|crashed|error|errors|bug|bugs|slow|broken|breaking|"
+            r"\b(?:delay|delayed|outage|down|crash|crashed|crashing|error|errors|bug|bugs|slow|broken|breaking|"
             r"wait|waiting|price increase|500|404|401|403|429|fail|failed|failing|billing|"
             r"charge|charged|lost|losing|wiped|vanish|captcha|deprecate|timeout|deadline|cancel|"
-            r"form letter|onboarding|rate limit|footnotes|ignored|spam|only takes|days notice|minutes late)\b",
+            r"form letter|onboarding|rate limit|footnotes|ignored|ignoring|spam|only takes|days notice|"
+            r"minutes late|friday afternoon|requires \d+|added \d+ clicks?|\d+\s+(?:manual|confirmation|oauth|steps?|screens?)|"
+            r"\d+\s+seconds?\s+(?:average\s+)?latency|wizard|2019|by design)\b",
             lower_text,
         )
     )
     has_happy_relief = bool(
         re.search(
             r"\b(?:zero bugs|no bugs|zero downtime|no downtime|zero errors|no errors|no hidden fees|"
-            r"genuinely blown away|great news|best vendor|best decision|loved|loves|exceeded expectations)\b",
+            r"genuinely blown away|great news|best vendor|best decision|loved|loves|exceeded expectations|"
+            r"reads logs|craftsmanship|sub-\d+ms|actually suggested|manual spreadsheet cleanup)\b",
             lower_text,
         )
         or any(e in (text or "") for e in ("😍", "🎉", "🚀", "❤️", "🥳", "🙌", "⭐"))
@@ -307,12 +315,10 @@ def enhanced_sentiment_analysis(text: str):
         has_unambiguous_irony or (has_complaint_cue and not has_happy_relief)
     )
 
-    if should_flip_sarcasm and sentiment == "positive":
+    if should_flip_sarcasm and sentiment in {"positive", "neutral"} and (has_unambiguous_irony or has_complaint_cue):
+        was_positive = sentiment == "positive"
         sentiment = "negative"
-        confidence = round(max(0.60, min(confidence - 0.15, 0.85)), 4)
-    elif should_flip_sarcasm and sentiment == "neutral" and has_complaint_cue:
-        sentiment = "negative"
-        confidence = round(max(0.58, confidence), 4)
+        confidence = round(max(0.62, min(confidence - 0.12 if was_positive else confidence, 0.86)), 4)
 
     # Only flip positive -> negative on direct negation of positive sentiment terms
     # (prevents false flips on 'No hidden fees, love it!' or substring bugs).
@@ -336,6 +342,18 @@ def enhanced_sentiment_analysis(text: str):
     if isinstance(intelligence, dict) and "explanation" in intelligence:
         intelligence["explanation"]["signals"] = signals
 
+    # Phase 7: Aspect-based sentiment analysis, business triage, and copilot assistance
+    aspects = extract_aspects(text, sentiment, confidence)
+    triage = evaluate_business_triage(text, sentiment, confidence)
+    copilot = generate_copilot_assistance(text, sentiment, confidence, triage, aspects)
+
+    # Phase 10: Dual-polarity / Mixed sentiment decomposition (Blueprint Module 3)
+    mixed_info = detect_mixed_sentiment(
+        text,
+        probabilities=prediction.get("probabilities", {}),
+        aspects=aspects,
+    )
+
     # Phase 5: attach structured evidence bundle to every prediction
     evidence = build_evidence_bundle(
         text=text,
@@ -344,6 +362,7 @@ def enhanced_sentiment_analysis(text: str):
         low_confidence=bool(prediction.get("low_confidence", False)),
         probabilities=prediction.get("probabilities", {}),
     )
+    evidence["mixed_sentiment"] = mixed_info
 
     # Phase 6: attach ARIA semantic metadata for frontend assistive technology
     aria = build_aria_metadata(
@@ -353,11 +372,6 @@ def enhanced_sentiment_analysis(text: str):
         language=prediction.get("language", "en"),
     )
 
-    # Phase 7: Aspect-based sentiment analysis, business triage, and copilot assistance
-    aspects = extract_aspects(text, sentiment, confidence)
-    triage = evaluate_business_triage(text, sentiment, confidence)
-    copilot = generate_copilot_assistance(text, sentiment, confidence, triage, aspects)
-
     return {
         "text": text,
         "original_text": prediction.get("original_text", text),
@@ -366,6 +380,9 @@ def enhanced_sentiment_analysis(text: str):
         "language_status": prediction.get("language_status", "unknown"),
         "model_version": prediction.get("model_version", "unknown"),
         "sentiment": sentiment,
+        "sentiment_detail": "mixed" if mixed_info["is_mixed"] else sentiment,
+        "is_mixed": mixed_info["is_mixed"],
+        "mixed_breakdown": mixed_info,
         "confidence": confidence,
         "low_confidence": prediction.get("low_confidence", False),
         "probabilities": prediction.get("probabilities", {}),

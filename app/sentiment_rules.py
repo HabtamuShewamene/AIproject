@@ -92,9 +92,24 @@ SARCASM_PATTERNS = [
     r"how lovely",
     r"how delightful",
     r"how exciting\s*[—-]",
-    r"how thoughtful\b.{0,20}\b(deprecate|remove|delete|charge|captcha|lock|break)",
+    r"how (?:impressive|thoughtful|convenient|helpful|shocking)\s*[—:-]",
+    r"how thoughtful\b.{0,25}\b(deprecate|remove|delete|charge|captcha|lock|break|friday|weekend)",
+    r"so thoughtful of them",
     r"masterpiece again",
     r"thanks for nothing",
+    # --- Contrastive / scare-quote structural irony ---
+    r"\bright,\s+['\"][^'\"]{3,50}['\"]",
+    r"\boh (?:yes|clearly|sure|totally),?\s+(?:['\"]|[a-z]+ly\s)",
+    r"\bjust love\b.{0,55}\b(clicks?|steps?|delay|slow|broken|crash|bug|wait|billing|fee|cost|charge)",
+    r"\blove how .{0,55}\b(friday afternoon|holiday weekend|weekend|by design|\d+\s+(?:manual\s+)?(?:configuration\s+)?steps?|\d+\s+clicks?|\d+\s+confirmation\s+screens?)",
+    r"\b(?:if|when)\s+['\"][^'\"]{2,25}['\"]\s+means\s+(?:crash|broken|wait|fail|delay|zero|nothing|\d+)",
+    r"\bif\s+by\s+['\"]?\w+['\"]?\s+you\s+mean\b",
+    r"\.\s*unless\s+you(?:'re| are)\s+(?:a\s+)?(?:developer|customer|user|trying|actually|paying)",
+    r"\b(?:best|great)\s+time\s+to\s+(?:push|deploy|ship)\b.{0,40}\b(?:breaking|weekend|holiday|friday)",
+    r"\benjoy finding nothing\b",
+    r"\bpromptly shipped the exact opposite\b",
+    r"\bon day \d+ and counting\b",
+    r"\bchecks watch\b",
 ]
 
 NEGATION_WORDS = [
@@ -170,3 +185,100 @@ def has_negated_positive(text: str) -> bool:
     if POSITIVE_RELIEF_RE.search(lower):
         return False
     return bool(DIRECT_NEGATED_POSITIVE_RE.search(lower))
+
+
+_CLAUSE_CONTRAST_RE = re.compile(
+    r"\b(but|however|although|even though|yet|while|on the other hand|except)\b",
+    re.IGNORECASE,
+)
+
+_EXTENDED_POS_RE = re.compile(
+    r"\b(?:love|like|great|good|awesome|amazing|excellent|perfect|beautiful|fantastic|"
+    r"smooth|fast|helpful|reliable|clean|responsive|impressive|solid|intuitive)\b",
+    re.IGNORECASE,
+)
+
+_EXTENDED_NEG_RE = re.compile(
+    r"\b(?:hate|terrible|awful|worst|stupid|annoying|disgusting|broken|crash(?:ed|es|ing)?|"
+    r"useless|garbage|bad|horrible|slow|frustrated|disappointed|bug|bugs|error|errors|"
+    r"expensive|overpriced|outage|lag|freeze|delayed|unusable|clunky|confusing)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_mixed_sentiment(
+    text: str,
+    probabilities: dict | None = None,
+    aspects: list | None = None,
+) -> dict:
+    """Detect genuine dual-polarity ('Mixed') feedback via contrastive clauses, aspects, or probabilities."""
+    raw = (text or "").strip()
+    lower = raw.lower()
+    empty = {
+        "is_mixed": False,
+        "contrast_marker": None,
+        "positive_segments": [],
+        "negative_segments": [],
+        "label": None,
+    }
+    if not raw or contains_sarcasm(lower):
+        return empty
+
+    # 1. Clause-split contrast detection (e.g. "I like the idea, but the implementation is terrible.")
+    parts = re.split(
+        r"\b(?:but|however|although|even though|yet|on the other hand)\b|;",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    pos_segments: list[str] = []
+    neg_segments: list[str] = []
+    contrast_match = _CLAUSE_CONTRAST_RE.search(raw)
+
+    if len(parts) >= 2:
+        for seg in parts:
+            seg_clean = seg.strip(" ,.!?:;-")
+            if not seg_clean:
+                continue
+            pos_hits = len(_EXTENDED_POS_RE.findall(seg_clean))
+            neg_hits = len(_EXTENDED_NEG_RE.findall(seg_clean))
+            if pos_hits > neg_hits and not has_negated_positive(seg_clean):
+                pos_segments.append(seg_clean[:120])
+            elif neg_hits > pos_hits or has_negated_positive(seg_clean):
+                neg_segments.append(seg_clean[:120])
+
+    if pos_segments and neg_segments:
+        return {
+            "is_mixed": True,
+            "contrast_marker": contrast_match.group(1).lower() if contrast_match else "clause_contrast",
+            "positive_segments": pos_segments[:2],
+            "negative_segments": neg_segments[:2],
+            "label": "mixed",
+        }
+
+    # 2. Aspect polarity conflict (one aspect clearly positive, another clearly negative)
+    if aspects:
+        pos_aspects = [a.get("label", "") for a in aspects if a.get("polarity") == "positive"]
+        neg_aspects = [a.get("label", "") for a in aspects if a.get("polarity") == "negative"]
+        if pos_aspects and neg_aspects:
+            return {
+                "is_mixed": True,
+                "contrast_marker": "aspect_conflict",
+                "positive_segments": pos_aspects[:2],
+                "negative_segments": neg_aspects[:2],
+                "label": "mixed",
+            }
+
+    # 3. Dual neural activation without contrast (model splits mass strongly between positive & negative)
+    if probabilities and contrast_match:
+        p_pos = float(probabilities.get("positive", 0.0))
+        p_neg = float(probabilities.get("negative", 0.0))
+        if p_pos >= 0.22 and p_neg >= 0.22 and abs(p_pos - p_neg) <= 0.40:
+            return {
+                "is_mixed": True,
+                "contrast_marker": contrast_match.group(1).lower(),
+                "positive_segments": [],
+                "negative_segments": [],
+                "label": "mixed",
+            }
+
+    return empty

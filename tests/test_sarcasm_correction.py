@@ -153,3 +153,31 @@ class TestPatternsCoverage:
         assert not failures, (
             f"These phrases are NOT covered by SARCASM_PATTERNS: {failures}"
         )
+
+
+def test_mixed_sentiment_clause_and_api_contract():
+    from app.main import enhanced_sentiment_analysis
+    from app.sentiment_rules import detect_mixed_sentiment
+
+    mixed = detect_mixed_sentiment("I like the clean UI, but the CSV export crashed twice.")
+    assert mixed["is_mixed"] is True
+    assert mixed["label"] == "mixed"
+    assert mixed["contrast_marker"] == "but"
+    assert mixed["positive_segments"]
+    assert mixed["negative_segments"]
+
+    api_res = enhanced_sentiment_analysis("I like the idea, but the implementation is terrible.")
+    assert api_res["is_mixed"] is True
+    assert api_res["sentiment_detail"] == "mixed"
+    assert api_res["mixed_breakdown"]["is_mixed"] is True
+    assert api_res["evidence"]["mixed_sentiment"]["is_mixed"] is True
+
+
+def test_scare_quote_irony_flips_negative():
+    from app.main import enhanced_sentiment_analysis
+
+    res = enhanced_sentiment_analysis(
+        "Right, 'frictionless onboarding' — if by friction you mean a 48-step configuration wizard."
+    )
+    assert res["sentiment"] == "negative"
+    assert res["evidence"]["sarcasm_evidence"]["is_sarcastic"] is True

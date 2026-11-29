@@ -520,12 +520,80 @@ ENTERPRISE_DOMAIN_EXAMPLES: List[Tuple[str, int]] = [
     ("Our marketing team spots viral campaign wins within minutes using the engagement-weighted index!", 2),
     ("Solid engineering discipline from clean error messages down to deterministic synthetic test mocks.", 2),
     ("Delighted to renew our multi-year agreement — product quality keeps climbing every quarter!", 2),
+
+    # --- Phase 10 Contrastive Set A: Negative objective bug / billing breach / scare-quote irony ---
+    ("Session cookie expires after fifteen minutes and the token renewal endpoint responds with HTTP 401.", 0),
+    ("CSV export job reports finished in the UI while writing a completely empty zero-byte archive.", 0),
+    ("Chart tooltips collide with axis legends whenever workspaces select six or more product tags.", 0),
+    ("Timestamp formatter prints UTC offsets labeled misleadingly as browser local time inside audit tables.", 0),
+    ("Invite dialog lets administrators enter malformed addresses lacking a domain without validation.", 0),
+    ("Loading spinner in the workspace drawer hangs indefinitely on network drop with zero alert shown.", 0),
+    ("Status meter renders 100% confidence when raw model probabilities sit at fifty-four percent.", 0),
+    ("Endpoint returned full Python traceback strings in HTTP 500 JSON payloads on edge malformed strings.", 0),
+    ("Account auto-converted from monthly starter to expensive yearly billing without checkbox confirmation.", 0),
+    ("Promised a fourteen-day free trial at registration, then billed our corporate card on day four.", 0),
+    ("Pricing calculator on the landing site quoted forty dollars while checkout charged eighty-five.", 0),
+    ("Submitted two refund inquiries this month and both were closed as resolved without sending a cent.", 0),
+    ("Advertised lifetime fixed pricing for early adopters, then hiked fees forty percent six months later.", 0),
+    ("After I filed an account termination request they dangled a half-off coupon that never existed earlier.", 0),
+    ("Promised zero-downtime schema migration on Saturday and knocked EU tenants offline for three hours.", 0),
+    ("Guaranteed zero promotional popups inside enterprise seats, yet banners cover half the workspace.", 0),
+    ("Right, 'world-class latency' if your benchmark defines real-time as twelve seconds per call.", 0),
+    ("Love how the single-click setup guide leaves out fourteen mandatory environment keys and two IAM roles.", 0),
+    ("Oh totally, shipping unreviewed database migrations right before a holiday weekend is textbook reliability.", 0),
+    ("If 'self-service cancellation' means mailing a signed PDF form thirty days ahead, what a dark pattern.", 0),
+    ("Yeah our mobile build works flawlessly, provided nobody opens Push Notifications or Offline Mode.", 0),
+    ("Sure, '24-hour priority response' — sitting on day nine in the support queue right now. Watches clock.", 0),
+    ("How thoughtful to drop keyboard shortcuts in the redesign because nobody asked users first.", 0),
+    ("Great, their 'unlimited sandbox tier' throttles requests after ten calls an hour unless you upgrade.", 0),
+
+    # --- Phase 10 Contrastive Set B: Neutral system specs, error-handling docs & billing rules ---
+    ("The billing gateway schedules automatic card retry attempts two and four days past invoice failure.", 1),
+    ("Outbound webhook payloads emit charge.succeeded and charge.failed JSON types with HMAC headers.", 1),
+    ("Gateway workers impose a twenty-five second socket deadline on upstream social scraper requests.", 1),
+    ("Schema validators return JSON arrays listing exact field path, error string, and constraint code.", 1),
+    ("Account deactivation after unpaid invoices occurs automatically fourteen days past the billing due date.", 1),
+    ("Developer API tokens are disabled on Basic accounts and require Team tier provisioning.", 1),
+    ("Central log collectors mask bearer credentials and raw request payloads prior to disk ingestion.", 1),
+    ("Fallback scraper adapter instantiates a passive stub client whenever third-party keys are unset.", 1),
+    ("Batch scheduler retries transient upstream timeouts up to three times before logging final status.", 1),
+    ("Downgrades take effect upon completion of the current thirty-day billing cycle under standard terms.", 1),
+    ("Subword tokenizers cap prompt context windows at ninety-six sequence units during neural scoring.", 1),
+    ("Legacy v0 analysis routes enter deprecation on June 30; client integrations should point to v1.", 1),
+    ("Non-English inputs invoke external translation adapters unless localized script rules bypass calls.", 1),
+    ("Sandbox credentials remain permanently free for CI integration suites at restricted rate limits.", 1),
+    ("Confidence logic assigns uncertain when top softmax probability sits below forty-five percent.", 1),
+    ("Regional edge nodes terminate TLS 1.3 handshakes before forwarding JSON payloads to API containers.", 1),
+    ("When no irony triggers match, sarcasm classifiers leave boolean detection flags set to False.", 1),
+    ("Case-folding passes normalize capital letters before regular-expression contrast evaluation runs.", 1),
+
+    # --- Phase 10 Contrastive Set C: Positive problem-solved wins, fair billing & launch hype ---
+    ("New query caching cut our analytics turnaround time by 75% across heavy multi-thread exports!", 2),
+    ("Anomaly alerts spotted a payment gateway timeout before our enterprise buyers noticed any friction!", 2),
+    ("Upgraded connection pooling dropped P99 API latency from 410ms down to 52ms across US clusters.", 2),
+    ("AI response drafts trimmed support ticket handling time in half while boosting CSAT scores!", 2),
+    ("The incident timeline fix resolved UTC timezone mismatch bugs so regional teams read exact logs.", 2),
+    ("Automated churn signals caught an unnoticed billing regression twenty minutes after release — huge save!", 2),
+    ("Sales rep audited our active seats and proactively moved us to a cheaper tier. Refreshing honesty!", 2),
+    ("Paused our workspace cleanly during seasonal downtime and paid zero dollars while frozen. Zero tricks!", 2),
+    ("Instant pro-rated credit applied automatically the moment we adjusted our annual seat count.", 2),
+    ("Launching our real-time thread intelligence engine globally today — paste any post URL to start! 🚀", 2),
+    ("Just shipped: native webhook alerts and sub-40ms edge classification across three cloud regions! 🔥", 2),
+    ("Dropping a major platform milestone at noon PT tomorrow — native A/B brand comparisons for everyone! ⚡", 2),
+    ("Just released: transparent confidence tiers and explainable keyword drivers live in every workspace! ✨", 2),
+    ("Announcing live CSV batch enrichment in 15 new languages — automated customer insight anywhere! 🌍", 2),
+    ("Clean post-mortem writeup with verified latency graphs and permanent regression guards — gold standard engineering!", 2),
+    ("After flagging the memory bug, an engineer hopped on our Slack call within thirty minutes with a patch!", 2),
+    ("Honest status dashboard updates every fifteen minutes kept our leadership calm until full recovery.", 2),
+    ("Indispensable workflow upgrade — saved our product ops crew at least twelve hours every single week!", 2),
+    ("Sarcasm detector accurately flagged deadpan complaints that our manual keyword filters kept missing!", 2),
+    ("Confidence explanations convinced our compliance auditors in one meeting — completely transparent AI!", 2),
 ]
 
 
 def prepare_stage_c_datasets(
-    tweeteval_per_class_train: int = 400,
-    tweeteval_per_class_val: int = 60,
+    tweeteval_per_class_train: int = 700,
+    tweeteval_per_class_val: int = 80,
     domain_repeat: int = 2,
     val_ratio: float = 0.2,
     seed: int = SEED,
@@ -637,8 +705,8 @@ def prepare_stage_c_datasets(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare clean Stage-C enterprise domain dataset.")
-    parser.add_argument("--te-train", type=int, default=400, help="TweetEval rows per class in Stage-C train")
-    parser.add_argument("--te-val", type=int, default=60, help="TweetEval rows per class in Stage-C val")
+    parser.add_argument("--te-train", type=int, default=700, help="TweetEval rows per class in Stage-C train")
+    parser.add_argument("--te-val", type=int, default=80, help="TweetEval rows per class in Stage-C val")
     parser.add_argument("--domain-repeat", type=int, default=2, help="Upweight factor for enterprise domain train rows")
     args = parser.parse_args()
     manifest = prepare_stage_c_datasets(
