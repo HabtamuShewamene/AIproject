@@ -84,6 +84,9 @@ class TestOperationalHealthAndTelemetry:
             "/api/v1/enterprise/copilot/chat",
             "/api/v1/enterprise/benchmark",
             "/api/v1/accessibility/report",
+            "/api/v1/workspace/summary",
+            "/api/v1/workspace/history",
+            "/api/v1/workspace/alerts",
         ]
         for path in required_paths:
             assert path in paths, f"Missing production endpoint in OpenAPI schema: {path}"
