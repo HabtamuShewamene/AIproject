@@ -2,9 +2,9 @@ import "./globals.css";
 import ClientShell from "@/components/layout/ClientShell";
 
 export const metadata = {
-  title: "SentiAI — AI Sentiment Analysis Platform",
+  title: "X Intelligence — Twitter/X AI Sentiment Intelligence Platform",
   description:
-    "Production-grade AI sentiment analysis dashboard. Analyze emotions from X/Twitter posts and custom text in real-time.",
+    "Enterprise social listening and AI sentiment intelligence platform. Analyze X/Twitter conversations, public opinion, triage urgency, and customer feedback in real-time.",
 };
 
 export default function RootLayout({ children }) {

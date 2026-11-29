@@ -30,7 +30,45 @@ def test_business_triage_detects_bug_report():
     text = "The application crashed when I clicked export button."
     triage = evaluate_business_triage(text, sentiment="negative", confidence=0.88)
     assert triage["intent"] == "Product Defect / Bug Report"
-    assert triage["urgency"] in {"Medium", "Attention"}
+    assert triage["urgency"] in {"Medium", "High", "Attention"}
+
+
+def test_business_triage_escalates_neutral_outage_and_billing_and_churn():
+    # Technical incident classified neutral by BERT must STILL escalate as a bug
+    bug_triage = evaluate_business_triage(
+        "Authentication token expires after 10 minutes and returns 500 error.",
+        sentiment="neutral",
+        confidence=0.82,
+    )
+    assert bug_triage["intent"] == "Product Defect / Bug Report"
+    assert bug_triage["urgency"] == "High"
+
+    # Matter-of-fact billing issue classified neutral must escalate to Billing
+    billing_triage = evaluate_business_triage(
+        "Double-charged $299 on invoice #442; refund requested.",
+        sentiment="neutral",
+        confidence=0.71,
+    )
+    assert billing_triage["intent"] == "Billing & Refund Dispute"
+    assert billing_triage["urgency"] == "High"
+
+    # Churn statement classified neutral must escalate to Critical
+    churn_triage = evaluate_business_triage(
+        "I am canceling our enterprise subscription at end of week.",
+        sentiment="neutral",
+        confidence=0.68,
+    )
+    assert churn_triage["urgency"] == "Critical"
+    assert churn_triage["churn_risk"] == "High"
+
+    # Resolved positive praise must NEVER trigger false bug/churn alarm
+    praise_triage = evaluate_business_triage(
+        "Zero bugs during our launch and simple cancel flow!",
+        sentiment="positive",
+        confidence=0.92,
+    )
+    assert praise_triage["intent"] == "Brand Advocacy & Praise"
+    assert praise_triage["churn_risk"] == "None"
 
 
 def test_copilot_service_generates_drafts_and_drivers():

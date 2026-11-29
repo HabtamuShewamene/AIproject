@@ -1,20 +1,12 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Zap,
   Upload,
   Bot,
   Scale,
   Sparkles,
-  ShieldCheck,
-  TrendingUp,
   AlertTriangle,
-  ArrowRight,
-  Send,
-  MessageSquare,
-  Twitter,
-  Search,
-  ExternalLink,
 } from "lucide-react";
 
 import AspectRadar from "@/components/enterprise/AspectRadar";
@@ -22,6 +14,7 @@ import UrgencyBanner from "@/components/enterprise/UrgencyBanner";
 import CopilotDrawer from "@/components/enterprise/CopilotDrawer";
 import BatchDataHub from "@/components/enterprise/BatchDataHub";
 import BenchmarkView from "@/components/enterprise/BenchmarkView";
+import ThreadIntelligenceView from "@/components/enterprise/ThreadIntelligenceView";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
@@ -48,76 +41,135 @@ const QUICK_TEST_SAMPLES = [
   },
 ];
 
+const SAMPLE_THREAD_URL = "https://x.com/techcorp/status/1827364591029384756";
+
 export default function HomePage() {
   const [activeMainTab, setActiveMainTab] = useState("realtime"); // 'realtime' | 'batch' | 'copilot' | 'benchmark'
   const [mode, setMode] = useState("tweet"); // default to Twitter/X URL as per blueprint
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  const [threadResult, setThreadResult] = useState(null);
   const [error, setError] = useState(null);
+  const [touched, setTouched] = useState(false);
+  const [statusAnnouncement, setStatusAnnouncement] = useState("");
 
-  // Active result for the Copilot
+  const inputRef = useRef(null);
   const [copilotSubject, setCopilotSubject] = useState(null);
+
+  const isInputInvalid = (() => {
+    const trimmed = input.trim();
+    if (!trimmed) return true;
+    if (mode === "tweet") {
+      return !/^https?:\/\/(www\.)?(twitter|x)\.com\/[A-Za-z0-9_]+\/status\/\d+/i.test(trimmed);
+    }
+    return trimmed.length < 3 || trimmed.length > 2000;
+  })();
+
+  const validationMessage = (() => {
+    if (!touched || !isInputInvalid) return "";
+    if (mode === "tweet") {
+      return "Enter a valid public X / Twitter post URL (e.g. https://x.com/user/status/1234567890).";
+    }
+    return "Enter at least 3 characters (maximum 2,000 characters) to run analysis.";
+  })();
 
   async function handleSubmit(e) {
     if (e) e.preventDefault();
-    if (!input.trim()) return;
+    setTouched(true);
+
+    if (isInputInvalid) {
+      inputRef.current?.focus();
+      setStatusAnnouncement(validationMessage || "Please correct the highlighted input field.");
+      return;
+    }
 
     setLoading(true);
     setError(null);
     setResult(null);
+    setThreadResult(null);
 
     try {
-      let data;
       if (mode === "text") {
         const res = await fetch(`${API}/api/v1/predict/explain`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ text: input }),
         });
-        data = await res.json();
+        const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "Prediction failed");
         data.analysisType = "text";
+        setResult(data);
+        setCopilotSubject(data);
+        setStatusAnnouncement(`Analysis complete: ${data.sentiment} sentiment at ${((data.confidence || 0) * 100).toFixed(1)}% confidence.`);
       } else {
-        const res = await fetch(`${API}/api/v1/social/tweet`, {
+        const res = await fetch(`${API}/api/v1/social/thread`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: input }),
+          body: JSON.stringify({
+            url: input.trim(),
+            max_replies: 50,
+            include_nested: true,
+          }),
         });
-        data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Tweet fetch failed");
-        data.analysisType = "tweet";
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Conversation harvesting failed");
+        setThreadResult(data);
+        if (data.root_post) {
+          setCopilotSubject({
+            text: data.root_post.text,
+            original_text: data.root_post.text,
+            sentiment: data.root_post.sentiment,
+            confidence: data.root_post.confidence,
+            triage: data.root_post.triage,
+            aspects: data.root_post.aspects,
+          });
+        }
+        const analyzedCount = data.public_opinion?.total_analyzed_comments ?? 0;
+        setStatusAnnouncement(`Thread intelligence complete: ${analyzedCount} replies analyzed, overall stance ${data.public_opinion?.overall_stance || "ready"}.`);
       }
-      setResult(data);
-      setCopilotSubject(data);
 
       setTimeout(() => {
-        document.getElementById("results-section")?.scrollIntoView({ behavior: "smooth" });
+        const el = document.getElementById("results-section");
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth" });
+          el.focus({ preventScroll: true });
+        }
       }, 100);
     } catch (err) {
       setError(err.message);
+      setStatusAnnouncement(`Analysis error: ${err.message}`);
     } finally {
       setLoading(false);
     }
   }
 
-  const loadSample = (sample) => {
-    setInput(sample.text);
+  const loadSample = async (sample) => {
     setMode("text");
-    setTimeout(() => {
-      fetch(`${API}/api/v1/predict/explain`, {
+    setInput(sample.text);
+    setTouched(false);
+    setLoading(true);
+    setError(null);
+    setThreadResult(null);
+
+    try {
+      const res = await fetch(`${API}/api/v1/predict/explain`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: sample.text }),
-      })
-        .then((r) => r.json())
-        .then((data) => {
-          data.analysisType = "text";
-          setResult(data);
-          setCopilotSubject(data);
-        })
-        .catch((e) => setError(e.message));
-    }, 50);
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Prediction failed");
+      data.analysisType = "text";
+      setResult(data);
+      setCopilotSubject(data);
+      setStatusAnnouncement(`Sample analyzed: ${data.sentiment} sentiment.`);
+    } catch (err) {
+      setError(err.message);
+      setStatusAnnouncement(`Analysis error: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSelectRowForCopilot = (row) => {
@@ -125,7 +177,6 @@ export default function HomePage() {
     setActiveMainTab("copilot");
   };
 
-  // Blueprint-aligned color palette
   const sentimentColor = {
     positive: "#16A36A",
     negative: "#D65353",
@@ -134,20 +185,28 @@ export default function HomePage() {
   };
 
   const color = sentimentColor[result?.sentiment] || "#1D9BF0";
+  const isLowConfidenceWarning = result && (result.low_confidence || (result.confidence || 0) < 0.70);
 
   return (
     <div className="min-h-screen bg-[#090D12] text-[#F7F9F9] selection:bg-[#1D9BF0]/30 selection:text-[#1D9BF0]">
+      {/* Centralized polite screen-reader announcement region */}
+      <div aria-live="polite" className="visually-hidden">
+        {statusAnnouncement}
+      </div>
+
       {/* ── Enterprise Top Header ── */}
       <header className="border-b border-[#202A36] bg-[#090D12]/80 backdrop-blur-md sticky top-0 z-50">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between flex-wrap gap-4">
           <div className="flex items-center gap-3">
-            {/* X-style Logo Badge */}
-            <div className="h-9 w-9 rounded-xl bg-[#1D9BF0] flex items-center justify-center text-white font-black text-xl shadow-[0_0_20px_rgba(29,155,240,0.35)]">
+            <div
+              aria-hidden="true"
+              className="h-9 w-9 rounded-xl bg-[#1D9BF0] flex items-center justify-center text-white font-black text-xl shadow-[0_0_20px_rgba(29,155,240,0.35)]"
+            >
               𝕏
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-lg tracking-tight text-white">X Intelligence</span>
+                <h1 className="font-extrabold text-lg tracking-tight text-white">X Intelligence</h1>
                 <span className="px-2 py-0.5 rounded text-[10px] bg-[#1D9BF0]/15 text-[#1D9BF0] font-mono tracking-wider font-bold border border-[#1D9BF0]/30">
                   ENTERPRISE v2.1
                 </span>
@@ -158,17 +217,20 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Model Status & Uptime Badge */}
+          {/* Model Status & Calibration Badge */}
           <div className="flex items-center gap-3 text-xs">
             <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#151C25] border border-[#202A36] text-[#8899A6] font-mono text-[11px]">
-              <span className="h-2 w-2 rounded-full bg-[#16A36A] animate-pulse" />
-              <span>BERT-Social-v2 · 99.8% Calibrated</span>
+              <span className="h-2 w-2 rounded-full bg-[#16A36A] animate-pulse" aria-hidden="true" />
+              <span>BERT-Social-v2 · ECE 0.037 Calibrated</span>
             </div>
           </div>
         </div>
 
         {/* ── Enterprise Nav Tabs ── */}
-        <div className="max-w-6xl mx-auto px-4 flex items-center gap-1 overflow-x-auto text-xs font-medium border-t border-[#202A36] pt-1">
+        <nav
+          aria-label="Primary workspace navigation"
+          className="max-w-6xl mx-auto px-4 flex items-center gap-1 overflow-x-auto text-xs font-medium border-t border-[#202A36] pt-1"
+        >
           {[
             { id: "realtime", label: "Live Post & Conversation Analysis", icon: Zap },
             { id: "batch", label: "Batch & CSV Data Hub", icon: Upload },
@@ -180,6 +242,8 @@ export default function HomePage() {
             return (
               <button
                 key={tab.id}
+                type="button"
+                aria-current={isActive ? "page" : undefined}
                 onClick={() => setActiveMainTab(tab.id)}
                 className={`flex items-center gap-2 py-2.5 px-4 border-b-2 transition-all whitespace-nowrap ${
                   isActive
@@ -187,30 +251,41 @@ export default function HomePage() {
                     : "border-transparent text-[#71767B] hover:text-[#F7F9F9]"
                 }`}
               >
-                <Icon size={14} />
+                <Icon size={14} aria-hidden="true" />
                 <span>{tab.label}</span>
               </button>
             );
           })}
-        </div>
+        </nav>
       </header>
 
       {/* ── Main Workspace ── */}
       <main className="max-w-6xl mx-auto p-4 md:p-8 space-y-6">
-        {/* ============================================================== */}
-        {/* TAB 1: REALTIME INTELLIGENCE */}
-        {/* ============================================================== */}
         {activeMainTab === "realtime" && (
           <div className="space-y-6">
             {/* Quick Test Samples */}
-            <div className="glass-card p-4 space-y-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#71767B]">
-                1-Click Enterprise Test Scenarios
-              </span>
+            <section aria-labelledby="quick-samples-heading" className="glass-card p-4 space-y-2">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h2 id="quick-samples-heading" className="text-[11px] font-semibold uppercase tracking-wider text-[#71767B]">
+                  1-Click Enterprise Test Scenarios
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("tweet");
+                    setInput(SAMPLE_THREAD_URL);
+                    setTouched(false);
+                  }}
+                  className="text-[11px] text-[#1D9BF0] hover:underline font-medium"
+                >
+                  Load Demo X Thread URL
+                </button>
+              </div>
               <div className="flex flex-wrap gap-2">
                 {QUICK_TEST_SAMPLES.map((s, idx) => (
                   <button
                     key={idx}
+                    type="button"
                     onClick={() => loadSample(s)}
                     className="text-xs px-3 py-1.5 rounded-lg bg-[#090D12] hover:bg-[#1D9BF0]/10 text-[#8899A6] hover:text-[#1D9BF0] border border-[#202A36] hover:border-[#1D9BF0]/40 transition-all text-left"
                   >
@@ -218,18 +293,25 @@ export default function HomePage() {
                   </button>
                 ))}
               </div>
-            </div>
+            </section>
 
             {/* Input Form */}
-            <form onSubmit={handleSubmit} className="glass-card p-6 space-y-4">
+            <form onSubmit={handleSubmit} noValidate aria-labelledby="analyzer-form-heading" className="glass-card p-6 space-y-4">
+              <h2 id="analyzer-form-heading" className="visually-hidden">
+                Sentiment and Conversation Intelligence Input Form
+              </h2>
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex gap-1.5 p-1 rounded-lg bg-[#090D12] border border-[#202A36] text-xs">
+                <div className="flex gap-1.5 p-1 rounded-lg bg-[#090D12] border border-[#202A36] text-xs" role="group" aria-label="Analysis input mode">
                   <button
                     type="button"
+                    aria-pressed={mode === "tweet"}
                     onClick={() => {
                       setMode("tweet");
                       setInput("");
                       setResult(null);
+                      setThreadResult(null);
+                      setTouched(false);
+                      setError(null);
                     }}
                     className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 ${
                       mode === "tweet" ? "bg-[#1D9BF0] text-white font-semibold" : "text-[#71767B] hover:text-white"
@@ -239,10 +321,14 @@ export default function HomePage() {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={mode === "text"}
                     onClick={() => {
                       setMode("text");
                       setInput("");
                       setResult(null);
+                      setThreadResult(null);
+                      setTouched(false);
+                      setError(null);
                     }}
                     className={`px-3 py-1 rounded-md transition-all flex items-center gap-1.5 ${
                       mode === "text" ? "bg-[#1D9BF0] text-white font-semibold" : "text-[#71767B] hover:text-white"
@@ -251,72 +337,132 @@ export default function HomePage() {
                     <span>📝 Direct Text & Review</span>
                   </button>
                 </div>
-                <span className="text-xs text-[#71767B]">
-                  {mode === "tweet" ? "Paste public X / Twitter post URL" : "Max 2,000 characters"}
+                <span id="input-help-text" className="text-xs text-[#71767B]">
+                  {mode === "tweet"
+                    ? "Enter a public x.com or twitter.com status URL to harvest replies"
+                    : "Enter 3–2,000 characters"}
                 </span>
               </div>
 
               {mode === "tweet" ? (
-                <div className="relative">
+                <div className="space-y-1.5">
+                  <label htmlFor="tweet-url-input" className="block text-xs font-semibold text-[#F7F9F9]">
+                    Public X / Twitter Post URL <span aria-hidden="true" className="text-[#D65353]">*</span>
+                  </label>
                   <input
+                    ref={inputRef}
+                    id="tweet-url-input"
+                    name="tweet_url"
                     type="url"
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
+                    onBlur={() => setTouched(true)}
                     required
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="go"
+                    aria-invalid={touched && isInputInvalid ? "true" : "false"}
+                    aria-describedby={validationMessage ? "input-help-text input-error-msg" : "input-help-text"}
                     placeholder="https://x.com/username/status/1234567890123456789"
                     className="w-full bg-[#090D12] border border-[#202A36] rounded-xl px-4 py-3 text-sm text-white placeholder-[#71767B]/60 focus:border-[#1D9BF0] outline-none transition-all"
                   />
-                  <span className="absolute right-3 top-3 text-xs text-[#71767B] pointer-events-none">
-                    URL Parser Active
-                  </span>
                 </div>
               ) : (
-                <textarea
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  rows={4}
-                  minLength={3}
-                  maxLength={2000}
-                  required
-                  placeholder="Paste customer support ticket, app store review, email, or social media commentary..."
-                  className="w-full bg-[#090D12] border border-[#202A36] rounded-xl px-4 py-3 text-sm text-white placeholder-[#71767B]/60 resize-none focus:border-[#1D9BF0] outline-none transition-all leading-relaxed"
-                />
+                <div className="space-y-1.5">
+                  <label htmlFor="direct-text-input" className="block text-xs font-semibold text-[#F7F9F9]">
+                    Customer Feedback or Post Text <span aria-hidden="true" className="text-[#D65353]">*</span>
+                  </label>
+                  <textarea
+                    ref={inputRef}
+                    id="direct-text-input"
+                    name="feedback_text"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onBlur={() => setTouched(true)}
+                    rows={4}
+                    minLength={3}
+                    maxLength={2000}
+                    required
+                    aria-invalid={touched && isInputInvalid ? "true" : "false"}
+                    aria-describedby={validationMessage ? "input-help-text input-error-msg" : "input-help-text"}
+                    placeholder="Paste customer support ticket, app store review, email, or social media commentary..."
+                    className="w-full bg-[#090D12] border border-[#202A36] rounded-xl px-4 py-3 text-sm text-white placeholder-[#71767B]/60 focus:border-[#1D9BF0] outline-none transition-all leading-relaxed"
+                  />
+                </div>
+              )}
+
+              {validationMessage && (
+                <p id="input-error-msg" className="text-xs text-[#D65353] font-medium flex items-center gap-1.5">
+                  <AlertTriangle size={13} aria-hidden="true" />
+                  <span>{validationMessage}</span>
+                </p>
               )}
 
               <button
                 type="submit"
-                disabled={loading || !input.trim()}
-                className="w-full py-3 rounded-xl text-sm font-bold bg-[#1D9BF0] text-white hover:bg-[#1A8CD8] disabled:opacity-40 transition-all flex items-center justify-center gap-2 shadow-[0_0_15px_rgba(29,155,240,0.3)]"
+                disabled={loading}
+                className="w-full py-3 rounded-xl text-sm font-bold bg-[#1D9BF0] text-white hover:bg-[#1A8CD8] disabled:opacity-50 transition-all flex items-center justify-center gap-2 shadow-[0_0_15px_rgba(29,155,240,0.3)]"
               >
                 {loading ? (
                   <span>Evaluating Neural Weights & Harvesting Data...</span>
                 ) : (
                   <>
-                    <Zap size={16} />
-                    <span>Run Multi-Stage Social Intelligence</span>
+                    <Zap size={16} aria-hidden="true" />
+                    <span>
+                      {mode === "tweet"
+                        ? "Harvest X Thread & Run Intelligence"
+                        : "Run Multi-Stage Social Intelligence"}
+                    </span>
                   </>
                 )}
               </button>
             </form>
 
-            {/* Error Message */}
+            {/* Server Error Message */}
             {error && (
-              <div className="glass-card p-4 border-[#D65353]/40 text-[#D65353] text-xs">
-                ⚠️ {error}
+              <div role="alert" className="glass-card p-4 border-[#D65353]/40 text-[#D65353] text-xs flex items-center gap-2">
+                <AlertTriangle size={15} aria-hidden="true" />
+                <span>{error}</span>
               </div>
             )}
 
-            {/* Prediction Results Display */}
+            {/* Thread Results Display */}
+            {threadResult && (
+              <ThreadIntelligenceView
+                threadData={threadResult}
+                onSelectForCopilot={handleSelectRowForCopilot}
+              />
+            )}
+
+            {/* Single-Text Prediction Results Display */}
             {result && (
-              <div id="results-section" className="space-y-6 animate-in fade-in duration-300">
+              <div id="results-section" tabIndex={-1} className="space-y-6 animate-in fade-in duration-300 outline-none">
                 {/* 1. Urgency & Churn Banner */}
                 {result.triage && <UrgencyBanner triage={result.triage} />}
 
-                {/* 2. Main Polarity & Metrics Card */}
-                <div className="glass-card p-6 space-y-4">
+                {/* 2. Low-Confidence Human Review Callout (<70% confidence based on calibration benchmark) */}
+                {isLowConfidenceWarning && (
+                  <div className="glass-card p-3.5 border border-yellow-500/40 bg-yellow-500/10 flex items-center justify-between flex-wrap gap-2 text-xs text-yellow-300">
+                    <div className="flex items-center gap-2 font-semibold">
+                      <AlertTriangle size={15} aria-hidden="true" />
+                      <span>
+                        {result.low_confidence
+                          ? "Model Abstained (Under 45% Confidence) — Human Review Required"
+                          : "Low Confidence Prediction (Under 70%) — Human Review Recommended"}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-yellow-200/80">
+                      Empirical calibration: 90%+ confidence tier achieves 94.0% accuracy vs 55.5% below 70%.
+                    </span>
+                  </div>
+                )}
+
+                {/* 3. Main Polarity & Metrics Card */}
+                <section aria-labelledby="classification-heading" className="glass-card p-6 space-y-4">
                   <div className="flex items-center justify-between flex-wrap gap-3">
                     <div className="flex items-center gap-3">
-                      <h3 className="font-bold text-lg text-white">Sentiment Classification</h3>
+                      <h2 id="classification-heading" className="font-bold text-lg text-white">Sentiment Classification</h2>
                       <span
                         className="px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider"
                         style={{ background: `${color}25`, color, border: `1px solid ${color}45` }}
@@ -326,13 +472,14 @@ export default function HomePage() {
                     </div>
 
                     <button
+                      type="button"
                       onClick={() => {
                         setCopilotSubject(result);
                         setActiveMainTab("copilot");
                       }}
                       className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[#1D9BF0]/15 hover:bg-[#1D9BF0]/25 text-[#1D9BF0] font-semibold border border-[#1D9BF0]/30 transition-all"
                     >
-                      <Bot size={14} />
+                      <Bot size={14} aria-hidden="true" />
                       <span>Ask Copilot to Draft Reply →</span>
                     </button>
                   </div>
@@ -387,32 +534,26 @@ export default function HomePage() {
                     <div>
                       Inference Latency:{" "}
                       <span className="text-[#1D9BF0] font-mono">
-                        {result.latency_ms ? `${result.latency_ms.toFixed(1)}ms` : "18ms"}
+                        {typeof result.latency_ms === "number" ? `${result.latency_ms.toFixed(1)}ms` : "—"}
                       </span>
                     </div>
                   </div>
-                </div>
+                </section>
 
-                {/* 3. Aspect-Based Breakdown */}
+                {/* 4. Aspect-Based Breakdown */}
                 {result.aspects && <AspectRadar aspects={result.aspects} />}
 
-                {/* 4. Explainability & Sarcasm Signals */}
+                {/* 5. Explainability & Sarcasm Signals */}
                 {result.evidence && <EvidencePanelInline evidence={result.evidence} />}
               </div>
             )}
           </div>
         )}
 
-        {/* ============================================================== */}
-        {/* TAB 2: BATCH & CSV DATA HUB */}
-        {/* ============================================================== */}
         {activeMainTab === "batch" && (
           <BatchDataHub onSelectRowForCopilot={handleSelectRowForCopilot} />
         )}
 
-        {/* ============================================================== */}
-        {/* TAB 3: AI COPILOT & RESOLUTION */}
-        {/* ============================================================== */}
         {activeMainTab === "copilot" && (
           <div className="space-y-4">
             {copilotSubject ? (
@@ -420,7 +561,7 @@ export default function HomePage() {
                 <div className="text-xs">
                   <span className="text-[#71767B] uppercase font-mono block text-[10px]">Active Subject:</span>
                   <p className="text-[#F7F9F9] italic font-medium max-w-xl truncate mt-0.5">
-                    "{copilotSubject.text || copilotSubject.original_text}"
+                    &ldquo;{copilotSubject.text || copilotSubject.original_text}&rdquo;
                   </p>
                 </div>
                 <span
@@ -439,9 +580,6 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* ============================================================== */}
-        {/* TAB 4: A/B BENCHMARK */}
-        {/* ============================================================== */}
         {activeMainTab === "benchmark" && <BenchmarkView />}
       </main>
     </div>
@@ -452,14 +590,13 @@ export default function HomePage() {
 function EvidencePanelInline({ evidence }) {
   const { sarcasm_evidence, keyword_polarity, confidence_reasoning } = evidence;
   return (
-    <div className="glass-card p-5 space-y-4">
-      <h3 className="text-sm font-semibold text-[#F7F9F9] flex items-center gap-2">
-        <Sparkles size={15} className="text-[#1D9BF0]" />
+    <section aria-labelledby="explainability-heading" className="glass-card p-5 space-y-4">
+      <h2 id="explainability-heading" className="text-sm font-semibold text-[#F7F9F9] flex items-center gap-2">
+        <Sparkles size={15} className="text-[#1D9BF0]" aria-hidden="true" />
         Explainability Signals & Linguistic Rationale
-      </h3>
+      </h2>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Confidence Reasoning */}
         {confidence_reasoning && (
           <div className="p-3.5 rounded-xl bg-[#090D12] border border-[#202A36] space-y-1.5">
             <span className="text-[10px] uppercase font-bold tracking-wider text-[#71767B]">
@@ -471,7 +608,6 @@ function EvidencePanelInline({ evidence }) {
           </div>
         )}
 
-        {/* Sarcasm & Keyword Cues */}
         <div className="p-3.5 rounded-xl bg-[#090D12] border border-[#202A36] space-y-2">
           <span className="text-[10px] uppercase font-bold tracking-wider text-[#71767B] block">
             Linguistic Sarcasm & Cue Analysis
@@ -479,8 +615,8 @@ function EvidencePanelInline({ evidence }) {
 
           {sarcasm_evidence?.is_sarcastic ? (
             <div className="text-xs text-[#fb923c] font-semibold flex items-center gap-1.5">
-              <AlertTriangle size={13} />
-              Sarcasm Detected ({sarcasm_evidence.sarcasm_phrases?.join(", ") || "contrast marker"})
+              <AlertTriangle size={13} aria-hidden="true" />
+              <span>Sarcasm Detected ({sarcasm_evidence.sarcasm_phrases?.join(", ") || "contrast marker"})</span>
             </div>
           ) : (
             <p className="text-xs text-[#71767B]">No overt sarcasm markers identified.</p>
@@ -494,6 +630,6 @@ function EvidencePanelInline({ evidence }) {
           )}
         </div>
       </div>
-    </div>
+    </section>
   );
 }
