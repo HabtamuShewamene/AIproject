@@ -80,6 +80,12 @@ def predict_with_explanation(data: EvidenceRequest):
     # but re-expose it at the top level for clarity
     return {
         "text": data.text,
+        "original_text": result.get("original_text", data.text),
+        "translated_text": result.get("translated_text", data.text),
+        "language": result.get("language", "en"),
+        "language_status": result.get("language_status", "unknown"),
+        "processing_status": result.get("processing_status", "ok"),
+        "latency_ms": result.get("latency_ms", 0.0),
         "sentiment": result.get("sentiment"),
         "confidence": result.get("confidence"),
         "low_confidence": result.get("low_confidence"),
@@ -87,4 +93,8 @@ def predict_with_explanation(data: EvidenceRequest):
         "model_version": result.get("model_version"),
         "evidence": result.get("evidence", {}),
         "intelligence": result.get("intelligence", {}),
+        "aria": result.get("aria", {}),
+        "aspects": result.get("aspects", []),
+        "triage": result.get("triage", {}),
+        "copilot": result.get("copilot", {}),
     }

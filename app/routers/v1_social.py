@@ -105,11 +105,21 @@ def analyze_tweet_v1(data: TweetRequest):
         "tweet_text": tweet.get("text", ""),
         "translated_text": result.get("translated_text", ""),
         "language": result.get("language", "en"),
+        "language_status": result.get("language_status", "unknown"),
+        "processing_status": result.get("processing_status", "ok"),
+        "latency_ms": result.get("latency_ms", 0.0),
+        "model_version": result.get("model_version", "unknown"),
         "metrics": metrics,
         "sentiment": result.get("sentiment", "neutral"),
         "confidence": result.get("confidence", 0.0),
+        "low_confidence": result.get("low_confidence", False),
         "probabilities": result.get("probabilities", {}),
         "intelligence": result.get("intelligence", {}),
+        "evidence": result.get("evidence", {}),
+        "aria": result.get("aria", {}),
+        "aspects": result.get("aspects", []),
+        "triage": result.get("triage", {}),
+        "copilot": result.get("copilot", {}),
     }
 
 

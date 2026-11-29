@@ -26,8 +26,12 @@ class TestContainsSarcasm:
         assert contains_sarcasm(text.lower()), "just wonderful should trigger"
 
     def test_as_always(self):
-        text = "great service as always!"
-        assert contains_sarcasm(text.lower()), "as always should trigger"
+        text = "broken again, wonderful service as always!"
+        assert contains_sarcasm(text.lower()), "broken + as always should trigger"
+
+    def test_genuine_as_always_not_flagged(self):
+        text = "fast and helpful service as always!"
+        assert not contains_sarcasm(text.lower()), "genuine praise with 'as always' must NOT trigger sarcasm"
 
     def test_another_delay(self):
         text = "Another 4-hour delay and nobody cares"
@@ -131,12 +135,12 @@ class TestPatternsCoverage:
     REQUIRED_PATTERN_TRIGGERS = [
         "oh wow",
         "just wonderful",
-        "as always",
+        "delayed as always",
         "another 4-hour delay",
         "zero updates",
         "love how they never respond",   # narrowed pattern requires negative follow-on
-        "as per usual",
-        "totally fine",
+        "broken as per usual",
+        "totally fine, i'll just wait another week",
     ]
 
     def test_all_required_triggers_match(self):

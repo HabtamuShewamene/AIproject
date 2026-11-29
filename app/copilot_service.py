@@ -54,7 +54,7 @@ def generate_copilot_assistance(
             f"We are truly sorry to hear that your experience fell short of expectations. "
             f"We understand how frustrating this is, and our leadership team is actively reviewing your comments "
             f"so we can resolve this matter for you immediately.\n\n"
-            f"Please reach out directly to us at support@sentiai.internal with your account details "
+            f"Please reach out directly to us at support@xintelligence.io with your account details "
             f"so a dedicated specialist can assist you right away."
         )
         draft_solution = (

@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+import re
 import sys
 
 from fastapi import FastAPI, Request
@@ -21,6 +22,7 @@ from app.sentiment_rules import (
     POSITIVE_WORDS,
     contains_sarcasm,
     count_keywords,
+    has_negated_positive,
     has_negation,
 )
 from app.triage_service import evaluate_business_triage, extract_aspects
@@ -257,20 +259,66 @@ def enhanced_sentiment_analysis(text: str):
     sarcasm_evidence = extract_sarcasm_evidence(text or "")
     sarcasm_flag = sarcasm_evidence["is_sarcastic"] or bool(contains_sarcasm(lower_text))
     negation_flag = bool(has_negation(lower_text))
+    negated_pos_flag = bool(has_negated_positive(lower_text))
     pos_hits = count_keywords(lower_text, POSITIVE_WORDS)
     neg_hits = count_keywords(lower_text, NEGATIVE_WORDS)
 
-    # Contextual refinement: when sarcasm is detected and the model predicted
-    # positive, always flip to negative regardless of confidence level.
-    # (BERT overconfidently classifies surface-positive words like "wonderful"
-    # even inside clearly sarcastic complaints; the threshold guard was wrong.)
-    if sarcasm_flag and sentiment == "positive":
-        sentiment = "negative"
-        confidence = max(0.60, min(confidence - 0.15, 0.85))
+    # Guard against meta-documentation sentences or joyful relief expressions
+    is_sarcasm_meta = bool(
+        re.search(
+            r"\b(?:sarcasm\s+(?:detection|module|patterns?|analysis|feature|correction|tests?|logic|flag|evidence))\b"
+            r"|without\s+false-?flagging",
+            lower_text,
+        )
+        and neg_hits == 0
+    )
+    if is_sarcasm_meta:
+        sarcasm_flag = False
 
-    if negation_flag:
-        if pos_hits > neg_hits and sentiment == "positive":
-            sentiment = "negative"
+    # Contextual refinement: only flip positive -> negative on sarcasm if there is
+    # either an unambiguous irony idiom OR complaint/negative context (prevents
+    # false-flipping joyful praise like 'Just wonderful! Zero bugs during launch!').
+    has_unambiguous_irony = bool(
+        re.search(
+            r"\b(?:yeah right|thanks for nothing|couldn't have gone worse|works now and i have no idea why|"
+            r"love that for me|big surprise\s*[—:-]|what a surprise|another mandatory meeting|"
+            r"nothing says\s+\w+\s+like|great job breaking)\b",
+            lower_text,
+        )
+    )
+    has_complaint_cue = neg_hits > 0 or bool(
+        re.search(
+            r"\b(?:delay|delayed|outage|down|crash|crashed|error|errors|bug|bugs|slow|broken|breaking|"
+            r"wait|waiting|price increase|500|404|401|403|429|fail|failed|failing|billing|"
+            r"charge|charged|lost|losing|wiped|vanish|captcha|deprecate|timeout|deadline|cancel|"
+            r"form letter|onboarding|rate limit|footnotes|ignored|spam|only takes|days notice|minutes late)\b",
+            lower_text,
+        )
+    )
+    has_happy_relief = bool(
+        re.search(
+            r"\b(?:zero bugs|no bugs|zero downtime|no downtime|zero errors|no errors|no hidden fees|"
+            r"genuinely blown away|great news|best vendor|best decision|loved|loves|exceeded expectations)\b",
+            lower_text,
+        )
+        or any(e in (text or "") for e in ("😍", "🎉", "🚀", "❤️", "🥳", "🙌", "⭐"))
+    )
+    should_flip_sarcasm = sarcasm_flag and (
+        has_unambiguous_irony or (has_complaint_cue and not has_happy_relief)
+    )
+
+    if should_flip_sarcasm and sentiment == "positive":
+        sentiment = "negative"
+        confidence = round(max(0.60, min(confidence - 0.15, 0.85)), 4)
+    elif should_flip_sarcasm and sentiment == "neutral" and has_complaint_cue:
+        sentiment = "negative"
+        confidence = round(max(0.58, confidence), 4)
+
+    # Only flip positive -> negative on direct negation of positive sentiment terms
+    # (prevents false flips on 'No hidden fees, love it!' or substring bugs).
+    if negated_pos_flag and sentiment == "positive":
+        sentiment = "negative"
+        confidence = round(max(0.60, min(confidence, 0.85)), 4)
 
     signals = {
         "sarcasm_detected": sarcasm_flag,

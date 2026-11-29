@@ -27,17 +27,18 @@ _SARCASM_PATTERNS: List[str] = [
     "yeah right",
     "oh sure",
     "oh great",
-    "totally",
-    "obviously",
-    "clearly",
-    "as if",
-    "whatever",
+    "oh totally",
+    "yeah totally",
+    "oh clearly",
+    "obviously broken",
     "big surprise",
-    "shocking",
     "oh wow",
     "wow amazing",
     "just great",
     "just wonderful",
+    "just perfect",
+    "thanks for nothing",
+    "nothing says",
     "love how they",
     "love how it",
     "love how this",
@@ -166,6 +167,12 @@ def explain_confidence(
             "The prediction is marked as 'uncertain' to prevent overconfident misclassification."
         )
         confidence_tier = "abstained"
+    elif probabilities and sentiment in probabilities and top_class != sentiment:
+        reason = (
+            f"Contextual override applied: base neural model leaned '{top_class}' ({top_prob:.1%}), "
+            f"recalibrated to '{sentiment}' ({confidence:.1%}) due to detected sarcasm or direct negation context."
+        )
+        confidence_tier = "high" if confidence >= 0.90 else "moderate" if confidence >= 0.70 else "low"
     elif confidence >= 0.90:
         reason = (
             f"High-confidence decision: '{top_class}' wins with {top_prob:.1%} "

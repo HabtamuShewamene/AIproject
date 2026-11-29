@@ -58,7 +58,7 @@ def copilot_chat(data: CopilotChatRequest):
             f"Thank you for sharing your thoughts regarding our {aspect_str}. "
             f"We take feedback like this very seriously. Our team is actively reviewing your notes "
             f"to ensure your concerns are resolved swiftly and completely.\n\n"
-            f"Please reach out directly to support@sentiai.com if we can provide any immediate support.\n\n"
+            f"Please reach out directly to support@xintelligence.io if we can provide any immediate support.\n\n"
             f"Warm regards,\nThe Customer Experience Team\""
         )
     elif any(k in q for k in ["action", "what should we do", "next step", "recommend", "triage"]):
@@ -71,7 +71,7 @@ def copilot_chat(data: CopilotChatRequest):
         )
     elif any(k in q for k in ["why", "reason", "cause", "explain"]):
         reply = (
-            f"The model classified this feedback as **{sentiment.upper()}** ({data.confidence:.1%} confidence) "
+            f"The model classified this feedback as **{sentiment.upper()}** ({(data.confidence or 0.0):.1%} confidence) "
             f"primarily because the commentary impacts **{aspect_str}**. "
             f"Key intent recognized: *{intent}*."
         )
@@ -83,7 +83,7 @@ def copilot_chat(data: CopilotChatRequest):
             reply = "No distinct department aspects were triggered; the feedback represents global sentiment."
     else:
         reply = (
-            f"I have reviewed the feedback. The customer's tone is **{sentiment}** ({data.confidence:.1%} confidence). "
+            f"I have reviewed the feedback. The customer's tone is **{sentiment}** ({(data.confidence or 0.0):.1%} confidence). "
             f"The primary concern touches on **{aspect_str}**. "
             f"Recommended next step: *{action}*. "
             f"You can ask me to draft a reply email, summarize top drivers, or evaluate churn risk!"
