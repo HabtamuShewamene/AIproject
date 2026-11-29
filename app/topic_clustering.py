@@ -14,11 +14,15 @@ _STOP = {
 }
 
 _THEME_SEEDS: dict[str, list[str]] = {
-    "GPT": ["gpt", "chatgpt", "model", "llm"],
-    "API": ["api", "endpoint", "integration", "sdk"],
-    "Pricing": ["price", "pricing", "cost", "subscription", "billing"],
-    "Coding": ["code", "coding", "developer", "python", "javascript", "bug"],
-    "Competition": ["google", "anthropic", "claude", "gemini", "competitor", "vs"],
+    "Billing & Pricing": ["price", "pricing", "cost", "subscription", "billing", "refund", "charge", "invoice", "plan", "tier"],
+    "Reliability & Bugs": ["bug", "crash", "crashed", "error", "outage", "broken", "fail", "timeout", "issue", "fix"],
+    "Performance & Latency": ["fast", "slow", "latency", "speed", "lag", "performance", "ms", "responsive", "turnaround"],
+    "Customer Support": ["support", "service", "agent", "reply", "response", "ticket", "helpdesk", "onboarding"],
+    "Security & Auth": ["auth", "token", "login", "saml", "security", "privacy", "soc2", "401", "403"],
+    "Product & UX": ["ui", "ux", "dashboard", "mobile", "export", "csv", "dark", "feature", "layout", "design"],
+    "AI & API": ["api", "sdk", "endpoint", "model", "gpt", "chatgpt", "llm", "copilot", "sarcasm", "sentiment", "webhook"],
+    "Launches & Updates": ["launch", "shipped", "release", "update", "announcing", "rollout", "milestone", "upgrade"],
+    "Competition": ["google", "anthropic", "claude", "gemini", "competitor", "alternative", "vendor", "benchmark"],
 }
 
 
@@ -32,44 +36,70 @@ def _tokenize(text: str) -> list[str]:
 
 @cached_intelligence("topic_clusters", ttl=300)
 def cluster_topics(tweets: list[dict], query: str = "") -> dict:
-    texts = [t.get("text", "") for t in tweets if t.get("text")]
+    valid_items = [t for t in tweets if t.get("text")]
+    texts = [t["text"] for t in valid_items]
     if not texts:
         return {"query": query, "clusters": [], "total_posts": 0}
 
     counter: Counter = Counter()
-    for text in texts:
-        counter.update(_tokenize(text))
+    tokenized_items: list[tuple[set[str], str]] = []
+    for item in valid_items:
+        toks = _tokenize(item["text"])
+        counter.update(toks)
+        tokenized_items.append((set(toks), (item.get("sentiment") or "neutral").lower()))
 
     clusters = []
     assigned_tokens: set[str] = set()
 
     for theme, seeds in _THEME_SEEDS.items():
-        volume = 0
-        keywords: list[str] = []
-        for seed in seeds:
-            count = sum(counter.get(tok, 0) for tok in counter if seed in tok)
-            volume += count
-            if count:
-                keywords.extend([tok for tok in counter if seed in tok][:3])
-        if volume > 0:
-            assigned_tokens.update(keywords)
-            clusters.append({
-                "name": theme,
-                "volume": volume,
-                "keywords": list(dict.fromkeys(keywords))[:5],
-            })
+        matching_tokens = [tok for tok in counter if any(seed == tok or (len(seed) >= 4 and seed in tok) for seed in seeds)]
+        volume = sum(counter[tok] for tok in matching_tokens)
+        if volume <= 0:
+            continue
 
-    # Residual top keywords as "General" themes
+        matched_docs = [sent for tok_set, sent in tokenized_items if tok_set & set(matching_tokens)]
+        doc_count = max(len(matched_docs), 1)
+        pos_c = matched_docs.count("positive")
+        neg_c = matched_docs.count("negative")
+        neu_c = matched_docs.count("neutral")
+
+        top_kws = sorted(matching_tokens, key=lambda tok: counter[tok], reverse=True)[:5]
+        assigned_tokens.update(top_kws)
+        clusters.append({
+            "name": theme,
+            "volume": volume,
+            "post_count": len(matched_docs),
+            "keywords": top_kws,
+            "sentiment_split": {
+                "positive": round((pos_c / doc_count) * 100, 1),
+                "negative": round((neg_c / doc_count) * 100, 1),
+                "neutral": round((neu_c / doc_count) * 100, 1),
+            },
+        })
+
+    # Residual top keywords as fallback themes if fewer than 6 structured clusters matched
     for word, count in counter.most_common(8):
         if word in assigned_tokens:
             continue
-        if any(c["name"] == word.title() for c in clusters):
+        if any(c["name"].lower() == word.lower() for c in clusters):
             continue
-        clusters.append({"name": word.title(), "volume": count, "keywords": [word]})
+        matched_docs = [sent for tok_set, sent in tokenized_items if word in tok_set]
+        doc_count = max(len(matched_docs), 1)
+        clusters.append({
+            "name": word.title(),
+            "volume": count,
+            "post_count": len(matched_docs),
+            "keywords": [word],
+            "sentiment_split": {
+                "positive": round((matched_docs.count("positive") / doc_count) * 100, 1),
+                "negative": round((matched_docs.count("negative") / doc_count) * 100, 1),
+                "neutral": round((matched_docs.count("neutral") / doc_count) * 100, 1),
+            },
+        })
         if len(clusters) >= 8:
             break
 
-    clusters.sort(key=lambda c: c["volume"], reverse=True)
+    clusters.sort(key=lambda c: (c.get("post_count", 0), c["volume"]), reverse=True)
 
     return {
         "query": query,

@@ -52,13 +52,14 @@ def copilot_chat(data: CopilotChatRequest):
     aspect_str = ", ".join(aspect_names) if aspect_names else "overall customer experience"
 
     if any(k in q for k in ["draft", "reply", "email", "respond", "apologize", "write"]):
+        excerpt = f" regarding \"{' '.join(text.split())[:100]}\"" if text else ""
         reply = (
-            f"Here is a customized customer response tailored to this feedback:\n\n"
+            f"Here is a grounded customer response tailored to this feedback:\n\n"
             f"\"Dear Valued Customer,\n\n"
-            f"Thank you for sharing your thoughts regarding our {aspect_str}. "
-            f"We take feedback like this very seriously. Our team is actively reviewing your notes "
-            f"to ensure your concerns are resolved swiftly and completely.\n\n"
-            f"Please reach out directly to support@xintelligence.io if we can provide any immediate support.\n\n"
+            f"Thank you for reaching out regarding {aspect_str}. "
+            f"We take notes{excerpt} seriously and have routed this under '{intent}' ({urgency} urgency).\n\n"
+            f"Recommended next step: {action}\n"
+            f"Please reach out directly to support@xintelligence.io with your workspace ID for priority handling.\n\n"
             f"Warm regards,\nThe Customer Experience Team\""
         )
     elif any(k in q for k in ["action", "what should we do", "next step", "recommend", "triage"]):

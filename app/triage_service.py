@@ -105,30 +105,52 @@ ACTIVE_RESOLUTION_RELIEF_RE = re.compile(
 
 def extract_aspects(text: str, base_sentiment: str, confidence: float) -> List[Dict[str, Any]]:
     """
-    Extract business aspects present in text and evaluate their localized polarity.
+    Extract business aspects present in text and evaluate their localized sentence-level polarity.
     """
     lower = text.lower()
-    sentences = re.split(r"[.!?\n]+", text)
+    clauses = re.split(r"[.!?\n;]+|\b(?:but|however|although|yet)\b", text, flags=re.IGNORECASE)
     aspect_results: List[Dict[str, Any]] = []
 
-    pos_cues = {"great", "good", "love", "amazing", "smooth", "fast", "excellent", "superb", "helpful", "delighted"}
-    neg_cues = {"bad", "slow", "terrible", "awful", "horrible", "broken", "delayed", "rude", "expensive", "poor", "unacceptable", "bug", "error"}
+    pos_cues = {
+        "great", "good", "love", "loves", "loved", "amazing", "smooth", "fast",
+        "blazing", "blazingly", "excellent", "superb", "helpful", "delighted",
+        "responsive", "clean", "intuitive", "reliable", "stable",
+    }
+    neg_cues = {
+        "bad", "slow", "terrible", "awful", "horrible", "broken", "delayed", "delay",
+        "rude", "expensive", "overpriced", "poor", "unacceptable", "bug", "bugs",
+        "error", "errors", "crash", "crashed", "crashes", "crashing", "timeout",
+        "outage", "freeze", "lag", "overcharged", "refund", "unresponsive", "401", "500",
+    }
+    negators = {"not", "never", "no", "isn't", "wasn't", "aren't", "don't", "doesn't", "didn't", "can't", "cannot", "won't"}
 
     for key, spec in ASPECT_DEFINITIONS.items():
         matched_words = [w for w in spec["keywords"] if re.search(rf"\b{re.escape(w)}\b", lower)]
         if not matched_words:
             continue
 
-        # Score local sentiment in sentences containing the aspect keywords
+        # Score local sentiment strictly within clauses mentioning this aspect
         aspect_pos = 0
         aspect_neg = 0
-        for sent in sentences:
-            s_lower = sent.lower()
-            if any(w in s_lower for w in matched_words):
-                aspect_pos += sum(1 for w in pos_cues if w in s_lower)
-                aspect_neg += sum(1 for w in neg_cues if w in s_lower)
+        for clause in clauses:
+            c_lower = clause.lower()
+            if not any(re.search(rf"\b{re.escape(w)}\b", c_lower) for w in matched_words):
+                continue
+            tokens = re.findall(r"[a-z0-9']+", c_lower)
+            for idx, tok in enumerate(tokens):
+                prev = tokens[idx - 1] if idx > 0 else ""
+                if tok in pos_cues:
+                    if prev in negators:
+                        aspect_neg += 1
+                    else:
+                        aspect_pos += 1
+                elif tok in neg_cues:
+                    if prev in {"no", "zero"} and tok in {"bug", "bugs", "error", "errors", "lag", "delay", "outage"}:
+                        aspect_pos += 1
+                    else:
+                        aspect_neg += 1
 
-        # Fallback to base sentiment if no explicit sentiment words in the aspect sentence
+        # Fallback to base sentiment if no explicit sentiment cues appeared in the aspect clause
         if aspect_pos > aspect_neg:
             polarity = "positive"
             score = 0.85

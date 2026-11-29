@@ -60,17 +60,20 @@ def analyze_conversation_thread(
 
     total_engagement_weight = 0.0
     weighted_sentiment_sum = 0.0
+    mixed_count = 0
+    emotion_counts: Dict[str, int] = {}
 
-    complaint_cues = ["broken", "crash", "bug", "terrible", "unusable", "poor", "freeze", "disappoint", "worst", "fail"]
-    praise_cues = ["great", "love", "awesome", "excellent", "fast", "best", "super", "clean", "smooth", "kudos"]
-
-    frequently_repeated_complaints = []
-    frequently_repeated_praise = []
+    frequently_repeated_complaints: List[dict] = []
+    frequently_repeated_praise: List[dict] = []
 
     for r in replies:
         analysis = enhanced_sentiment_analysis(r.text)
         sentiment = analysis.get("sentiment", "neutral")
         confidence = analysis.get("confidence", 0.0)
+        is_mixed = bool(analysis.get("is_mixed", False))
+        triage = analysis.get("triage", {})
+        primary_emotion = (analysis.get("intelligence", {}).get("emotion", {}) or {}).get("primary", "Neutral")
+        emotion_counts[primary_emotion] = emotion_counts.get(primary_emotion, 0) + 1
 
         if sentiment == "positive":
             positive_count += 1
@@ -78,27 +81,31 @@ def analyze_conversation_thread(
             negative_count += 1
         else:
             neutral_count += 1
+        if is_mixed:
+            mixed_count += 1
 
         # Weight by engagement (likes + retweets*2 + 1 base)
         weight = float(r.metrics.likes + (r.metrics.retweets * 2) + 1)
         total_engagement_weight += weight
         weighted_sentiment_sum += (_sentiment_to_numeric(sentiment) * weight)
 
-        # Categorize customer feedback signals
-        text_lower = r.text.lower()
-        if any(c in text_lower for c in complaint_cues):
+        # Grounded sentiment/triage selection (captures sarcasm & silent outages without polluting praise)
+        if sentiment == "negative" or triage.get("urgency_level", 0) >= 2:
             frequently_repeated_complaints.append({
                 "reply_id": r.reply_id,
                 "author": r.author_username,
                 "text": r.text,
                 "likes": r.metrics.likes,
+                "urgency": triage.get("urgency", "Standard"),
+                "weight": weight,
             })
-        if any(p in text_lower for p in praise_cues):
+        elif sentiment == "positive":
             frequently_repeated_praise.append({
                 "reply_id": r.reply_id,
                 "author": r.author_username,
                 "text": r.text,
                 "likes": r.metrics.likes,
+                "weight": weight,
             })
 
         analyzed_replies.append({
@@ -107,9 +114,12 @@ def analyze_conversation_thread(
             "author": r.author_username,
             "text": r.text,
             "sentiment": sentiment,
+            "sentiment_detail": analysis.get("sentiment_detail", sentiment),
+            "is_mixed": is_mixed,
+            "emotion": primary_emotion,
             "confidence": confidence,
             "aspects": analysis.get("aspects", []),
-            "triage": analysis.get("triage", {}),
+            "triage": triage,
             "metrics": {
                 "likes": r.metrics.likes,
                 "retweets": r.metrics.retweets,
@@ -119,17 +129,22 @@ def analyze_conversation_thread(
             "depth": r.depth,
         })
 
+    frequently_repeated_complaints.sort(key=lambda item: item.get("weight", 0), reverse=True)
+    frequently_repeated_praise.sort(key=lambda item: item.get("weight", 0), reverse=True)
+
     # 3. Public Opinion Analytics (Blueprint Module 4)
     total_analyzed = len(analyzed_replies)
     if total_analyzed > 0:
         positive_pct = round((positive_count / total_analyzed) * 100, 2)
         negative_pct = round((negative_count / total_analyzed) * 100, 2)
         neutral_pct = round((neutral_count / total_analyzed) * 100, 2)
+        mixed_pct = round((mixed_count / total_analyzed) * 100, 2)
         weighted_score = round(weighted_sentiment_sum / total_engagement_weight, 3) if total_engagement_weight > 0 else 0.0
     else:
         positive_pct = 0.0
         negative_pct = 0.0
         neutral_pct = 0.0
+        mixed_pct = 0.0
         weighted_score = 0.0
 
     # Determine overall public stance
@@ -176,7 +191,10 @@ def analyze_conversation_thread(
                     "views": original.metrics.views,
                 },
                 "sentiment": root_sentiment.get("sentiment"),
+                "sentiment_detail": root_sentiment.get("sentiment_detail", root_sentiment.get("sentiment")),
+                "is_mixed": root_sentiment.get("is_mixed", False),
                 "confidence": root_sentiment.get("confidence"),
+                "emotion": (root_sentiment.get("intelligence", {}).get("emotion", {}) or {}).get("primary", "Neutral"),
                 "aspects": root_sentiment.get("aspects", []),
                 "triage": root_sentiment.get("triage", {}),
             },
@@ -187,10 +205,13 @@ def analyze_conversation_thread(
                     "positive_percentage": positive_pct,
                     "negative_percentage": negative_pct,
                     "neutral_percentage": neutral_pct,
+                    "mixed_percentage": mixed_pct,
                     "positive_count": positive_count,
                     "negative_count": negative_count,
                     "neutral_count": neutral_count,
+                    "mixed_count": mixed_count,
                 },
+                "emotion_distribution": emotion_counts,
                 "engagement_weighted_sentiment_score": weighted_score,
                 "weighted_interpretation": (
                     "Net Positive Audience Reception"
@@ -230,27 +251,39 @@ def _generate_grounded_recommendations(
     praise: List[dict],
     topics: List[dict],
 ) -> List[dict]:
-    """Generate strictly grounded recommendations referencing real comment evidence."""
+    """Generate strictly grounded recommendations referencing real cluster themes and highest-impact comments."""
     recs = []
+    neg_topics = [
+        t["name"]
+        for t in topics
+        if isinstance(t.get("sentiment_split"), dict) and t["sentiment_split"].get("negative", 0) >= 35
+    ]
+    top_neg_theme = ", ".join(neg_topics[:2]) if neg_topics else "service quality"
 
-    if negative_pct >= 35.0 or len(complaints) > 0:
+    if negative_pct >= 30.0 or len(complaints) > 0:
         top_complaint = complaints[0]["text"] if complaints else "Multiple critical responses identified"
         recs.append({
-            "priority": "Critical" if negative_pct >= 50.0 else "High",
-            "focus_area": "Customer Sentiment Mitigation",
-            "finding": f"High volume of dissatisfaction ({negative_pct}% negative comments) detected in public replies.",
-            "recommended_action": "Publish an official clarification or fix notice addressing the top community grievance.",
+            "priority": "Critical" if negative_pct >= 45.0 else "High",
+            "focus_area": f"Mitigate Dissatisfaction in {top_neg_theme}",
+            "finding": f"{negative_pct}% negative community reception across analyzed replies, led by '{top_neg_theme}'.",
+            "recommended_action": f"Publish an official response and engineering/billing fix addressing {top_neg_theme}.",
             "evidence_quote": top_complaint,
             "supporting_comments_count": len(complaints),
         })
 
-    if positive_pct >= 40.0 and len(praise) > 0:
+    if positive_pct >= 35.0 and len(praise) > 0:
         top_praise = praise[0]["text"]
+        pos_topics = [
+            t["name"]
+            for t in topics
+            if isinstance(t.get("sentiment_split"), dict) and t["sentiment_split"].get("positive", 0) >= 40
+        ]
+        top_pos_theme = ", ".join(pos_topics[:2]) if pos_topics else "product experience"
         recs.append({
             "priority": "Medium",
-            "focus_area": "Product Advocacy & Amplification",
-            "finding": f"Strong positive reception ({positive_pct}%) around product aesthetics and performance.",
-            "recommended_action": "Engage and repost top advocates to amplify social momentum.",
+            "focus_area": f"Amplify Advocacy in {top_pos_theme}",
+            "finding": f"{positive_pct}% positive reception highlighting strengths in {top_pos_theme}.",
+            "recommended_action": "Engage top advocates, spotlight verified testimonials, and sustain release momentum.",
             "evidence_quote": top_praise,
             "supporting_comments_count": len(praise),
         })
@@ -259,9 +292,9 @@ def _generate_grounded_recommendations(
         recs.append({
             "priority": "Standard",
             "focus_area": "Ongoing Audience Monitoring",
-            "finding": "Audience response is currently balanced without urgent crisis triggers.",
+            "finding": f"Overall stance is {overall_stance} with no acute crisis thresholds breached.",
             "recommended_action": "Continue tracking comment sentiment over the next 24-48 hours.",
-            "evidence_quote": "Feedback remains distributed evenly across positive and neutral sentiment.",
+            "evidence_quote": "Feedback remains evenly distributed without concentrated complaints.",
             "supporting_comments_count": 0,
         })
 
