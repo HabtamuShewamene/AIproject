@@ -142,3 +142,89 @@ def test_topic_monitoring_synthetic_fallback_and_persistence(isolated_workspace_
     r_thread_csv = client.get(f"/api/v1/workspace/history/{thread_id}/export?format=csv")
     assert r_thread_csv.status_code == 200
     assert "thread_reply" in r_thread_csv.text
+
+
+def test_email_verification_password_reset_profile_and_session_revocation(isolated_workspace_db, monkeypatch):
+    monkeypatch.setenv("SENTIAI_DEV_AUTH_CODES", "1")
+    r_reg = client.post(
+        "/api/v1/workspace/auth/register",
+        json={
+            "email": "security@xintel.io",
+            "password": "OldPassword!123",
+            "full_name": "Security Lead",
+            "role": "admin",
+        },
+    )
+    assert r_reg.status_code == 201
+    old_token = r_reg.json()["token"]
+    headers = {"Authorization": f"Bearer {old_token}"}
+
+    # Update profile name & preferences
+    r_prof = client.patch(
+        "/api/v1/workspace/auth/profile",
+        headers=headers,
+        json={"full_name": "Security Director", "preferences": {"theme": "dark", "digest": "daily"}},
+    )
+    assert r_prof.status_code == 200
+    assert r_prof.json()["full_name"] == "Security Director"
+    assert r_prof.json()["preferences"]["digest"] == "daily"
+
+    # Active sessions list shows 1 active session
+    r_ses = client.get("/api/v1/workspace/auth/sessions", headers=headers)
+    assert r_ses.status_code == 200
+    assert len(r_ses.json()["sessions"]) == 1
+    assert r_ses.json()["sessions"][0]["active"] is True
+
+    # Verify email flow
+    r_vreq = client.post("/api/v1/workspace/auth/verify-email/request", json={"email": "security@xintel.io"})
+    assert r_vreq.status_code == 200
+    vcode = r_vreq.json()["dev_code"]
+    r_vconf = client.post(
+        "/api/v1/workspace/auth/verify-email/confirm",
+        json={"email": "security@xintel.io", "code": vcode},
+    )
+    assert r_vconf.status_code == 200
+    assert r_vconf.json()["verified"] is True
+    assert client.get("/api/v1/workspace/auth/me", headers=headers).json()["email_verified"] is True
+
+    # Password reset flow revokes existing active token immediately
+    r_rreq = client.post("/api/v1/workspace/auth/password-reset/request", json={"email": "security@xintel.io"})
+    assert r_rreq.status_code == 200
+    rcode = r_rreq.json()["dev_code"]
+    r_rconf = client.post(
+        "/api/v1/workspace/auth/password-reset/confirm",
+        json={"email": "security@xintel.io", "code": rcode, "new_password": "BrandNewPassword!9"},
+    )
+    assert r_rconf.status_code == 200
+    assert client.get("/api/v1/workspace/auth/me", headers=headers).status_code == 401
+
+    # New password works and logout revokes that new token cleanly
+    r_login = client.post(
+        "/api/v1/workspace/auth/login",
+        json={"email": "security@xintel.io", "password": "BrandNewPassword!9"},
+    )
+    assert r_login.status_code == 200
+    new_token = r_login.json()["token"]
+    new_headers = {"Authorization": f"Bearer {new_token}"}
+    assert client.post("/api/v1/workspace/auth/logout", headers=new_headers).status_code == 200
+    assert client.get("/api/v1/workspace/auth/me", headers=new_headers).status_code == 401
+
+
+def test_rate_limit_middleware_enforces_429_cleanly(monkeypatch):
+    from app.middleware import clear_rate_limiter
+
+    clear_rate_limiter()
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "3")
+    try:
+        for _ in range(3):
+            r = client.get("/api/v1/workspace/summary")
+            assert r.status_code == 200
+            assert r.headers.get("X-RateLimit-Limit") == "3"
+
+        r_blocked = client.get("/api/v1/workspace/summary")
+        assert r_blocked.status_code == 429
+        assert r_blocked.json()["error"] == "RateLimitExceeded"
+        assert int(r_blocked.headers.get("Retry-After", 0)) >= 1
+        assert r_blocked.headers.get("X-Content-Type-Options") == "nosniff"
+    finally:
+        clear_rate_limiter()

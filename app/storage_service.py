@@ -63,6 +63,38 @@ def _connect() -> sqlite3.Connection:
                         full_name TEXT NOT NULL,
                         role TEXT NOT NULL DEFAULT 'analyst',
                         password_hash TEXT NOT NULL,
+                        email_verified INTEGER NOT NULL DEFAULT 0,
+                        preferences_json TEXT NOT NULL DEFAULT '{}',
+                        verify_code_hash TEXT,
+                        verify_code_exp INTEGER,
+                        reset_code_hash TEXT,
+                        reset_code_exp INTEGER,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                # Safe idempotent migration for pre-existing DB files
+                existing_cols = {
+                    r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()
+                }
+                for col_name, col_def in [
+                    ("email_verified", "INTEGER NOT NULL DEFAULT 0"),
+                    ("preferences_json", "TEXT NOT NULL DEFAULT '{}'"),
+                    ("verify_code_hash", "TEXT"),
+                    ("verify_code_exp", "INTEGER"),
+                    ("reset_code_hash", "TEXT"),
+                    ("reset_code_exp", "INTEGER"),
+                ]:
+                    if col_name not in existing_cols:
+                        conn.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_def}")
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS sessions (
+                        id TEXT PRIMARY KEY,
+                        user_id TEXT NOT NULL,
+                        user_agent TEXT,
+                        revoked INTEGER NOT NULL DEFAULT 0,
+                        expires_at INTEGER NOT NULL,
                         created_at TEXT NOT NULL
                     )
                     """
@@ -139,15 +171,28 @@ def _verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def _issue_token(user: Dict[str, Any], ttl_seconds: int = 86400) -> str:
+def _issue_token(user: Dict[str, Any], ttl_seconds: int = 86400, user_agent: str = "web") -> str:
     now_ts = int(datetime.now(timezone.utc).timestamp())
+    expires_at = now_ts + ttl_seconds
+    session_id = f"ses_{uuid.uuid4().hex[:12]}"
+    created_at = _utc_now()
+    with _connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO sessions (id, user_id, user_agent, revoked, expires_at, created_at)
+            VALUES (?, ?, ?, 0, ?, ?)
+            """,
+            (session_id, user["id"], (user_agent or "web")[:120], expires_at, created_at),
+        )
+        conn.commit()
     claims = {
         "sub": user["id"],
+        "jti": session_id,
         "email": user["email"],
         "full_name": user["full_name"],
         "role": user["role"],
         "iat": now_ts,
-        "exp": now_ts + ttl_seconds,
+        "exp": expires_at,
     }
     payload_b64 = base64.urlsafe_b64encode(
         json.dumps(claims, separators=(",", ":")).encode("utf-8")
@@ -173,6 +218,15 @@ def verify_token(token: str) -> Optional[Dict[str, Any]]:
         now_ts = int(datetime.now(timezone.utc).timestamp())
         if int(claims.get("exp", 0)) < now_ts:
             return None
+        jti = claims.get("jti")
+        if jti:
+            with _connect() as conn:
+                ses = conn.execute(
+                    "SELECT revoked, expires_at FROM sessions WHERE id = ?",
+                    (jti,),
+                ).fetchone()
+            if not ses or int(ses["revoked"]) != 0 or int(ses["expires_at"]) < now_ts:
+                return None
         return claims
     except Exception:
         return None
@@ -184,11 +238,57 @@ def resolve_bearer_user(authorization: Optional[str]) -> Optional[Dict[str, Any]
     return verify_token(authorization[7:].strip())
 
 
+def _hash_one_time_code(code: str) -> str:
+    return hmac.new(_auth_secret(), code.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _send_auth_email(recipient: str, subject: str, body_text: str) -> bool:
+    smtp_host = os.getenv("SMTP_HOST", "").strip()
+    if not smtp_host:
+        return False
+    import smtplib
+    from email.message import EmailMessage
+
+    port = int(os.getenv("SMTP_PORT", "587"))
+    sender = os.getenv("SMTP_FROM", "noreply@xintelligence.io")
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = recipient
+    msg.set_content(body_text)
+    with smtplib.SMTP(smtp_host, port, timeout=10) as server:
+        user = os.getenv("SMTP_USER", "").strip()
+        pw = os.getenv("SMTP_PASSWORD", "").strip()
+        if os.getenv("SMTP_STARTTLS", "1") == "1":
+            server.starttls()
+        if user and pw:
+            server.login(user, pw)
+        server.send_message(msg)
+    return True
+
+
+def _serialize_user_row(row: sqlite3.Row) -> Dict[str, Any]:
+    try:
+        prefs = json.loads(row["preferences_json"] or "{}")
+    except Exception:
+        prefs = {}
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "full_name": row["full_name"],
+        "role": row["role"],
+        "email_verified": bool(row["email_verified"]),
+        "preferences": prefs,
+        "created_at": row["created_at"],
+    }
+
+
 def register_user(
     email: str,
     password: str,
     full_name: str,
     requested_role: str = "analyst",
+    user_agent: str = "web",
 ) -> Dict[str, Any]:
     clean_email = (email or "").strip().lower()
     if not _EMAIL_RE.match(clean_email):
@@ -217,8 +317,8 @@ def register_user(
 
         conn.execute(
             """
-            INSERT INTO users (id, email, full_name, role, password_hash, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO users (id, email, full_name, role, password_hash, email_verified, preferences_json, created_at)
+            VALUES (?, ?, ?, ?, ?, 0, '{}', ?)
             """,
             (user_id, clean_email, clean_name, role, pw_hash, created_at),
         )
@@ -229,30 +329,208 @@ def register_user(
         "email": clean_email,
         "full_name": clean_name,
         "role": role,
+        "email_verified": False,
+        "preferences": {},
         "created_at": created_at,
     }
-    return {"user": user_dict, "token": _issue_token(user_dict)}
+    return {"user": user_dict, "token": _issue_token(user_dict, user_agent=user_agent)}
 
 
-def authenticate_user(email: str, password: str) -> Optional[Dict[str, Any]]:
+def authenticate_user(email: str, password: str, user_agent: str = "web") -> Optional[Dict[str, Any]]:
     clean_email = (email or "").strip().lower()
     if not clean_email or not password:
         return None
     with _connect() as conn:
         row = conn.execute(
-            "SELECT id, email, full_name, role, password_hash, created_at FROM users WHERE email = ?",
+            "SELECT id, email, full_name, role, password_hash, email_verified, preferences_json, created_at FROM users WHERE email = ?",
             (clean_email,),
         ).fetchone()
     if not row or not _verify_password(password, row["password_hash"]):
         return None
-    user_dict = {
-        "id": row["id"],
-        "email": row["email"],
-        "full_name": row["full_name"],
-        "role": row["role"],
-        "created_at": row["created_at"],
+    user_dict = _serialize_user_row(row)
+    return {"user": user_dict, "token": _issue_token(user_dict, user_agent=user_agent)}
+
+
+def get_user_profile(user_id: str) -> Optional[Dict[str, Any]]:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id, email, full_name, role, email_verified, preferences_json, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return _serialize_user_row(row) if row else None
+
+
+def update_user_profile(
+    user_id: str,
+    full_name: Optional[str] = None,
+    preferences: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id, email, full_name, role, email_verified, preferences_json, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+        if not row:
+            return None
+        new_name = " ".join((full_name or "").split())[:80] if full_name is not None else row["full_name"]
+        if not new_name:
+            raise ValueError("Full name cannot be empty.")
+        try:
+            current_prefs = json.loads(row["preferences_json"] or "{}")
+        except Exception:
+            current_prefs = {}
+        if preferences is not None:
+            current_prefs.update(preferences)
+        conn.execute(
+            "UPDATE users SET full_name = ?, preferences_json = ? WHERE id = ?",
+            (new_name, json.dumps(current_prefs), user_id),
+        )
+        conn.commit()
+    return get_user_profile(user_id)
+
+
+def list_user_sessions(user_id: str) -> List[Dict[str, Any]]:
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    with _connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, user_agent, revoked, expires_at, created_at
+            FROM sessions
+            WHERE user_id = ? AND expires_at >= ?
+            ORDER BY created_at DESC
+            LIMIT 25
+            """,
+            (user_id, now_ts),
+        ).fetchall()
+    return [
+        {
+            "session_id": r["id"],
+            "user_agent": r["user_agent"] or "web",
+            "active": int(r["revoked"]) == 0,
+            "expires_at": r["expires_at"],
+            "created_at": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+def revoke_session(session_id: str, user_id: Optional[str] = None) -> bool:
+    with _connect() as conn:
+        if user_id:
+            cur = conn.execute("UPDATE sessions SET revoked = 1 WHERE id = ? AND user_id = ?", (session_id, user_id))
+        else:
+            cur = conn.execute("UPDATE sessions SET revoked = 1 WHERE id = ?", (session_id,))
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def revoke_all_user_sessions(user_id: str) -> int:
+    with _connect() as conn:
+        cur = conn.execute("UPDATE sessions SET revoked = 1 WHERE user_id = ?", (user_id,))
+        conn.commit()
+        return int(cur.rowcount)
+
+
+def request_email_verification(email: str) -> Dict[str, Any]:
+    clean_email = (email or "").strip().lower()
+    code = f"{secrets.randbelow(900000) + 100000}"
+    exp_ts = int(datetime.now(timezone.utc).timestamp()) + 900
+    with _connect() as conn:
+        row = conn.execute("SELECT id FROM users WHERE email = ?", (clean_email,)).fetchone()
+        if not row:
+            raise ValueError("Account not found.")
+        conn.execute(
+            "UPDATE users SET verify_code_hash = ?, verify_code_exp = ? WHERE id = ?",
+            (_hash_one_time_code(code), exp_ts, row["id"]),
+        )
+        conn.commit()
+
+    sent = _send_auth_email(
+        clean_email,
+        "Verify your X Intelligence email",
+        f"Your 6-digit X Intelligence verification code is: {code} (expires in 15 minutes).",
+    )
+    res: Dict[str, Any] = {"status": "verification_sent", "delivery": "smtp" if sent else "dev_local"}
+    if not sent and os.getenv("SENTIAI_DEV_AUTH_CODES", "1") == "1":
+        res["dev_code"] = code
+    return res
+
+
+def confirm_email_verification(email: str, code: str) -> bool:
+    clean_email = (email or "").strip().lower()
+    clean_code = (code or "").strip()
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id, verify_code_hash, verify_code_exp FROM users WHERE email = ?",
+            (clean_email,),
+        ).fetchone()
+        if not row or not row["verify_code_hash"] or int(row["verify_code_exp"] or 0) < now_ts:
+            return False
+        if not hmac.compare_digest(row["verify_code_hash"], _hash_one_time_code(clean_code)):
+            return False
+        conn.execute(
+            "UPDATE users SET email_verified = 1, verify_code_hash = NULL, verify_code_exp = NULL WHERE id = ?",
+            (row["id"],),
+        )
+        conn.commit()
+    return True
+
+
+def request_password_reset(email: str) -> Dict[str, Any]:
+    clean_email = (email or "").strip().lower()
+    code = f"{secrets.randbelow(900000) + 100000}"
+    exp_ts = int(datetime.now(timezone.utc).timestamp()) + 900
+    found = False
+    with _connect() as conn:
+        row = conn.execute("SELECT id FROM users WHERE email = ?", (clean_email,)).fetchone()
+        if row:
+            found = True
+            conn.execute(
+                "UPDATE users SET reset_code_hash = ?, reset_code_exp = ? WHERE id = ?",
+                (_hash_one_time_code(code), exp_ts, row["id"]),
+            )
+            conn.commit()
+
+    sent = False
+    if found:
+        sent = _send_auth_email(
+            clean_email,
+            "Reset your X Intelligence password",
+            f"Your 6-digit password reset code is: {code} (expires in 15 minutes).",
+        )
+    res: Dict[str, Any] = {
+        "status": "If an account exists for that email, a reset code has been issued.",
+        "delivery": "smtp" if sent else "dev_local",
     }
-    return {"user": user_dict, "token": _issue_token(user_dict)}
+    if found and not sent and os.getenv("SENTIAI_DEV_AUTH_CODES", "1") == "1":
+        res["dev_code"] = code
+    return res
+
+
+def confirm_password_reset(email: str, code: str, new_password: str) -> bool:
+    clean_email = (email or "").strip().lower()
+    clean_code = (code or "").strip()
+    if not new_password or len(new_password) < 8:
+        raise ValueError("New password must be at least 8 characters long.")
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT id, reset_code_hash, reset_code_exp FROM users WHERE email = ?",
+            (clean_email,),
+        ).fetchone()
+        if not row or not row["reset_code_hash"] or int(row["reset_code_exp"] or 0) < now_ts:
+            return False
+        if not hmac.compare_digest(row["reset_code_hash"], _hash_one_time_code(clean_code)):
+            return False
+        conn.execute(
+            "UPDATE users SET password_hash = ?, reset_code_hash = NULL, reset_code_exp = NULL WHERE id = ?",
+            (_hash_password(new_password), row["id"]),
+        )
+        # Revoke active sessions immediately after credential reset
+        conn.execute("UPDATE sessions SET revoked = 1 WHERE user_id = ?", (row["id"],))
+        conn.commit()
+    return True
 
 
 def _extract_summary_fields(analysis_type: str, payload: Dict[str, Any]) -> Dict[str, Any]:
