@@ -15,12 +15,19 @@ import {
 const API = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout }) {
-  const [authMode, setAuthMode] = useState("login"); // 'login' | 'register'
+  const [authMode, setAuthMode] = useState("login"); // 'login' | 'register' | 'reset'
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [role, setRole] = useState("analyst");
+  const [resetCode, setResetCode] = useState("");
+  const [resetRequested, setResetRequested] = useState(false);
+  const [verifyCode, setVerifyCode] = useState("");
+  const [verifyRequested, setVerifyRequested] = useState(false);
+  const [sessions, setSessions] = useState([]);
+  const [profileName, setProfileName] = useState(user?.full_name || "");
   const [authError, setAuthError] = useState(null);
+  const [authNotice, setAuthNotice] = useState(null);
   const [authBusy, setAuthBusy] = useState(false);
 
   const [summary, setSummary] = useState(null);
@@ -50,6 +57,25 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
       if (sumRes.ok) setSummary(await sumRes.json());
       if (histRes.ok) setHistory((await histRes.json()).items || []);
       if (alertRes.ok) setAlerts((await alertRes.json()).items || []);
+
+      if (authToken) {
+        const [meRes, sesRes] = await Promise.all([
+          fetch(`${API}/api/v1/workspace/auth/me`, { headers }),
+          fetch(`${API}/api/v1/workspace/auth/sessions`, { headers }),
+        ]);
+        if (meRes.ok) {
+          const freshUser = await meRes.json();
+          setProfileName(freshUser.full_name || "");
+          onAuthSuccess(authToken, freshUser);
+        } else if (meRes.status === 401) {
+          onLogout();
+        }
+        if (sesRes.ok) {
+          setSessions((await sesRes.json()).sessions || []);
+        }
+      } else {
+        setSessions([]);
+      }
     } catch (err) {
       setStatusMessage(`Workspace sync failed: ${err.message}`);
     } finally {
@@ -64,8 +90,41 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError(null);
+    setAuthNotice(null);
     setAuthBusy(true);
     try {
+      if (authMode === "reset") {
+        if (!resetRequested) {
+          const res = await fetch(`${API}/api/v1/workspace/auth/password-reset/request`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Reset request failed");
+          setResetRequested(true);
+          setAuthNotice(
+            data.dev_code
+              ? `Dev reset code issued: ${data.dev_code} (expires in 15 min)`
+              : data.status
+          );
+          return;
+        }
+        const res = await fetch(`${API}/api/v1/workspace/auth/password-reset/confirm`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, code: resetCode, new_password: password }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Password reset failed");
+        setAuthMode("login");
+        setResetRequested(false);
+        setResetCode("");
+        setPassword("");
+        setAuthNotice("Password updated cleanly. Sign in with your new password.");
+        return;
+      }
+
       const endpoint = authMode === "register" ? "/api/v1/workspace/auth/register" : "/api/v1/workspace/auth/login";
       const body =
         authMode === "register"
@@ -79,12 +138,85 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Authentication failed");
       onAuthSuccess(data.token, data.user);
+      setProfileName(data.user.full_name || "");
       setPassword("");
       setStatusMessage(`Signed in as ${data.user.full_name} (${data.user.role}).`);
     } catch (err) {
       setAuthError(err.message);
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleRequestEmailVerification = async () => {
+    if (!user?.email) return;
+    try {
+      const res = await fetch(`${API}/api/v1/workspace/auth/verify-email/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: user.email }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not send verification code");
+      setVerifyRequested(true);
+      setStatusMessage(data.dev_code ? `Verification code (dev): ${data.dev_code}` : "Verification code dispatched.");
+    } catch (err) {
+      setStatusMessage(err.message);
+    }
+  };
+
+  const handleConfirmEmailVerification = async (e) => {
+    e.preventDefault();
+    if (!user?.email) return;
+    try {
+      const res = await fetch(`${API}/api/v1/workspace/auth/verify-email/confirm`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: user.email, code: verifyCode }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Verification failed");
+      setVerifyRequested(false);
+      setVerifyCode("");
+      setStatusMessage("Email verified cleanly.");
+      fetchWorkspaceData();
+    } catch (err) {
+      setStatusMessage(err.message);
+    }
+  };
+
+  const handleUpdateProfile = async (e) => {
+    e.preventDefault();
+    if (!authToken) return;
+    try {
+      const res = await fetch(`${API}/api/v1/workspace/auth/profile`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ full_name: profileName }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Profile update failed");
+      onAuthSuccess(authToken, data);
+      setStatusMessage("Profile name updated.");
+    } catch (err) {
+      setStatusMessage(err.message);
+    }
+  };
+
+  const handleRevokeAllSessions = async () => {
+    if (!authToken) return;
+    try {
+      await fetch(`${API}/api/v1/workspace/auth/logout-all`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      onLogout();
+      setStatusMessage("All active workspace sessions revoked.");
+    } catch (err) {
+      setStatusMessage(err.message);
     }
   };
 
@@ -135,13 +267,27 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
             </p>
           </div>
           {user && (
-            <div className="flex items-center gap-3">
-              <div className="px-3 py-1.5 rounded-xl bg-[#090D12] border border-[#202A36] text-xs">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <div className="px-3 py-1.5 rounded-xl bg-[#090D12] border border-[#202A36] text-xs flex items-center gap-2">
                 <span className="text-white font-semibold">{user.full_name}</span>
-                <span className="ml-2 px-2 py-0.5 rounded bg-[#1D9BF0]/15 text-[#1D9BF0] font-mono uppercase text-[10px]">
+                <span className="px-2 py-0.5 rounded bg-[#1D9BF0]/15 text-[#1D9BF0] font-mono uppercase text-[10px]">
                   {user.role}
                 </span>
+                <span
+                  className={`px-2 py-0.5 rounded font-mono uppercase text-[10px] ${
+                    user.email_verified ? "bg-[#16A36A]/15 text-[#16A36A]" : "bg-yellow-500/15 text-yellow-300"
+                  }`}
+                >
+                  {user.email_verified ? "Verified" : "Unverified"}
+                </span>
               </div>
+              <button
+                type="button"
+                onClick={handleRevokeAllSessions}
+                className="px-2.5 py-1.5 rounded-lg bg-[#090D12] border border-[#202A36] text-[11px] text-[#8899A6] hover:text-white"
+              >
+                Revoke All Sessions ({sessions.filter((s) => s.active).length || 1})
+              </button>
               <button
                 type="button"
                 onClick={onLogout}
@@ -154,14 +300,73 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
           )}
         </div>
 
+        {user && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-[#202A36] text-xs">
+            <form onSubmit={handleUpdateProfile} className="flex items-end gap-2">
+              <div className="flex-1">
+                <label htmlFor="ws-profile-name" className="block text-[10px] uppercase text-[#71767B] mb-1">
+                  Display Profile Name
+                </label>
+                <input
+                  id="ws-profile-name"
+                  type="text"
+                  minLength={2}
+                  maxLength={80}
+                  value={profileName}
+                  onChange={(e) => setProfileName(e.target.value)}
+                  className="w-full bg-[#090D12] border border-[#202A36] rounded-lg px-3 py-1.5 text-xs text-white focus:border-[#1D9BF0] outline-none"
+                />
+              </div>
+              <button type="submit" className="px-3 py-1.5 rounded-lg bg-[#090D12] border border-[#202A36] hover:border-[#1D9BF0] text-white font-semibold">
+                Save Profile
+              </button>
+            </form>
+
+            {!user.email_verified && (
+              <div className="flex items-end gap-2">
+                {!verifyRequested ? (
+                  <button
+                    type="button"
+                    onClick={handleRequestEmailVerification}
+                    className="px-3 py-1.5 rounded-lg bg-[#1D9BF0]/15 border border-[#1D9BF0]/40 text-[#1D9BF0] font-semibold"
+                  >
+                    Verify Account Email
+                  </button>
+                ) : (
+                  <form onSubmit={handleConfirmEmailVerification} className="flex items-end gap-2 flex-1">
+                    <div className="flex-1">
+                      <label htmlFor="ws-verify-code" className="block text-[10px] uppercase text-[#71767B] mb-1">
+                        6-Digit Verification Code
+                      </label>
+                      <input
+                        id="ws-verify-code"
+                        type="text"
+                        required
+                        value={verifyCode}
+                        onChange={(e) => setVerifyCode(e.target.value)}
+                        placeholder="123456"
+                        className="w-full bg-[#090D12] border border-[#202A36] rounded-lg px-3 py-1.5 text-xs text-white focus:border-[#1D9BF0] outline-none font-mono"
+                      />
+                    </div>
+                    <button type="submit" className="px-3 py-1.5 rounded-lg bg-[#16A36A] text-white font-semibold">
+                      Confirm
+                    </button>
+                  </form>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {!user && (
           <form onSubmit={handleAuthSubmit} className="grid grid-cols-1 md:grid-cols-5 gap-3 pt-2 border-t border-[#202A36]">
-            <div className="md:col-span-5 flex gap-2 text-xs">
+            <div className="md:col-span-5 flex gap-2 text-xs flex-wrap">
               <button
                 type="button"
                 onClick={() => {
                   setAuthMode("login");
                   setAuthError(null);
+                  setAuthNotice(null);
                 }}
                 className={`px-3 py-1 rounded-lg ${authMode === "login" ? "bg-[#1D9BF0] text-white font-semibold" : "bg-[#090D12] text-[#71767B] border border-[#202A36]"}`}
               >
@@ -172,10 +377,23 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
                 onClick={() => {
                   setAuthMode("register");
                   setAuthError(null);
+                  setAuthNotice(null);
                 }}
                 className={`px-3 py-1 rounded-lg ${authMode === "register" ? "bg-[#1D9BF0] text-white font-semibold" : "bg-[#090D12] text-[#71767B] border border-[#202A36]"}`}
               >
                 Create Account
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode("reset");
+                  setResetRequested(false);
+                  setAuthError(null);
+                  setAuthNotice(null);
+                }}
+                className={`px-3 py-1 rounded-lg ${authMode === "reset" ? "bg-[#1D9BF0] text-white font-semibold" : "bg-[#090D12] text-[#71767B] border border-[#202A36]"}`}
+              >
+                Recover Password
               </button>
             </div>
 
@@ -211,21 +429,40 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
               />
             </div>
 
-            <div>
-              <label htmlFor="ws-password" className="block text-[10px] uppercase text-[#71767B] mb-1">
-                Password (min 8 chars)
-              </label>
-              <input
-                id="ws-password"
-                type="password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-[#090D12] border border-[#202A36] rounded-lg px-3 py-2 text-xs text-white focus:border-[#1D9BF0] outline-none"
-              />
-            </div>
+            {authMode === "reset" && resetRequested && (
+              <div>
+                <label htmlFor="ws-reset-code" className="block text-[10px] uppercase text-[#71767B] mb-1">
+                  Reset Code
+                </label>
+                <input
+                  id="ws-reset-code"
+                  type="text"
+                  required
+                  value={resetCode}
+                  onChange={(e) => setResetCode(e.target.value)}
+                  placeholder="123456"
+                  className="w-full bg-[#090D12] border border-[#202A36] rounded-lg px-3 py-2 text-xs text-white focus:border-[#1D9BF0] outline-none font-mono"
+                />
+              </div>
+            )}
+
+            {(authMode !== "reset" || resetRequested) && (
+              <div>
+                <label htmlFor="ws-password" className="block text-[10px] uppercase text-[#71767B] mb-1">
+                  {authMode === "reset" ? "New Password (min 8 chars)" : "Password (min 8 chars)"}
+                </label>
+                <input
+                  id="ws-password"
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full bg-[#090D12] border border-[#202A36] rounded-lg px-3 py-2 text-xs text-white focus:border-[#1D9BF0] outline-none"
+                />
+              </div>
+            )}
 
             {authMode === "register" && (
               <div>
@@ -250,9 +487,23 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
                 disabled={authBusy}
                 className="w-full py-2 px-4 rounded-lg bg-[#1D9BF0] hover:bg-[#1A8CD8] text-white text-xs font-bold disabled:opacity-50"
               >
-                {authBusy ? "Authenticating..." : authMode === "register" ? "Register Workspace" : "Sign In"}
+                {authBusy
+                  ? "Processing..."
+                  : authMode === "register"
+                  ? "Register Workspace"
+                  : authMode === "reset"
+                  ? resetRequested
+                    ? "Confirm New Password"
+                    : "Send Reset Code"
+                  : "Sign In"}
               </button>
             </div>
+
+            {authNotice && (
+              <div role="status" className="md:col-span-5 text-xs text-[#1D9BF0] font-medium">
+                {authNotice}
+              </div>
+            )}
 
             {authError && (
               <div role="alert" className="md:col-span-5 text-xs text-[#D65353] flex items-center gap-1.5">

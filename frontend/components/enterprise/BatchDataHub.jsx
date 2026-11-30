@@ -130,17 +130,48 @@ export default function BatchDataHub({ onSelectRowForCopilot, authToken }) {
       const headers = { "Content-Type": "application/json" };
       if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-      for (let i = 0; i < chunks.length; i += 1) {
-        setChunkStatus(`Processing batch ${i + 1} of ${chunks.length} (${allPredictions.length}/${textsArray.length} rows)...`);
-        const res = await fetch(`${API}/api/v1/predict/batch`, {
+      // Use async background jobs API cleanly for medium-large files (51..500 rows)
+      if (textsArray.length > 50 && textsArray.length <= 500) {
+        setChunkStatus(`Queued background job (${textsArray.length} rows)...`);
+        const createRes = await fetch(`${API}/api/v1/jobs/batch`, {
           method: "POST",
           headers,
-          body: JSON.stringify({ texts: chunks[i] }),
+          body: JSON.stringify({ texts: textsArray }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Batch prediction failed");
-        allPredictions.push(...(data.predictions || []));
-        setProgress(Math.round(((i + 1) / chunks.length) * 100));
+        const created = await createRes.json();
+        if (!createRes.ok) throw new Error(created.detail || "Could not enqueue async batch job");
+
+        let finished = null;
+        for (let attempt = 0; attempt < 240; attempt += 1) {
+          await new Promise((r) => setTimeout(r, 500));
+          const pollRes = await fetch(`${API}/api/v1/jobs/${created.job_id}`, { headers });
+          const job = await pollRes.json();
+          if (!pollRes.ok) throw new Error(job.detail || "Job polling failed");
+          setProgress(Math.max(10, Math.round(job.progress || 0)));
+          setChunkStatus(`Async job ${job.job_id}: ${job.processed_items}/${job.total_items} processed (${job.status})...`);
+          if (job.status === "completed") {
+            finished = job.result;
+            break;
+          }
+          if (job.status === "failed") {
+            throw new Error(job.error || "Background job failed");
+          }
+        }
+        if (!finished) throw new Error("Async batch job timed out while waiting for completion.");
+        allPredictions.push(...(finished.predictions || []));
+      } else {
+        for (let i = 0; i < chunks.length; i += 1) {
+          setChunkStatus(`Processing batch ${i + 1} of ${chunks.length} (${allPredictions.length}/${textsArray.length} rows)...`);
+          const res = await fetch(`${API}/api/v1/predict/batch`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ texts: chunks[i] }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Batch prediction failed");
+          allPredictions.push(...(data.predictions || []));
+          setProgress(Math.round(((i + 1) / chunks.length) * 100));
+        }
       }
 
       const total = allPredictions.length || 1;

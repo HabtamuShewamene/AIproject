@@ -104,7 +104,8 @@ export default function HomePage() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const tokenToRevoke = authToken;
     setAuthToken(null);
     setWorkspaceUser(null);
     try {
@@ -112,6 +113,16 @@ export default function HomePage() {
       window.localStorage.removeItem("x_intel_user");
     } catch {
       // Ignore storage failures
+    }
+    if (tokenToRevoke) {
+      try {
+        await fetch(`${API}/api/v1/workspace/auth/logout`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${tokenToRevoke}` },
+        });
+      } catch {
+        // Non-blocking revocation
+      }
     }
   };
 
