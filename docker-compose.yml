@@ -1,0 +1,46 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    ports:
+      - "8000:8000"
+    environment:
+      MODEL_PATH: /app/models/bert_sentiment
+      SENTIAI_DB_PATH: /app/data/x_intelligence.db
+      SENTIAI_AUTH_SECRET: ${SENTIAI_AUTH_SECRET:-replace-this-with-a-32-byte-secret-in-prod}
+      SENTIAI_DEV_AUTH_CODES: ${SENTIAI_DEV_AUTH_CODES:-0}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-240}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3005,http://127.0.0.1:3000,http://127.0.0.1:3005}
+      APIFY_TOKEN: ${APIFY_TOKEN:-}
+      TWITTER_COOKIE: ${TWITTER_COOKIE:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-noreply@xintelligence.io}
+    volumes:
+      - xintel_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://127.0.0.1:8000}
+    ports:
+      - "3005:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  xintel_data:

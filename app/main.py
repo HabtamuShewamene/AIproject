@@ -635,11 +635,13 @@ from app.routers.v1_social import router as v1_social_router
 from app.routers.v1_accessibility import router as v1_a11y_router
 from app.routers.v1_enterprise import router as v1_enterprise_router
 from app.routers.v1_workspace import router as v1_workspace_router
+from app.routers.v1_jobs import router as v1_jobs_router
 
 app.include_router(v1_predict_router)
 app.include_router(v1_social_router)
 app.include_router(v1_a11y_router)
 app.include_router(v1_enterprise_router)
 app.include_router(v1_workspace_router)
+app.include_router(v1_jobs_router)
 
 
