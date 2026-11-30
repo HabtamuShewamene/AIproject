@@ -49,5 +49,6 @@ credentials/
 *.zip
 
 frontend/node_modules/
-frontend/.next/
+frontend/.next
+frontend/.next-dev
 frontend/test-output.css

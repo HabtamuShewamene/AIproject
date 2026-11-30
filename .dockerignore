@@ -10,6 +10,7 @@ models/bert_sentiment_stage_b
 models/stage_*
 frontend/node_modules
 frontend/.next
+frontend/.next-dev
 .env
 .env.*
 !.env.example
