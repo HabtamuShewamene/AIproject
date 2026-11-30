@@ -63,9 +63,32 @@ export default function HomePage() {
   const [authToken, setAuthToken] = useState(null);
   const [workspaceUser, setWorkspaceUser] = useState(null);
   const [openAlertsCount, setOpenAlertsCount] = useState(0);
+  const [backendStatus, setBackendStatus] = useState("checking"); // 'checking' | 'ready' | 'offline'
 
   const inputRef = useRef(null);
   const [copilotSubject, setCopilotSubject] = useState(null);
+
+  const checkBackendHealth = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/health/ready`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setBackendStatus(data.model_loaded ? "ready" : "checking");
+      } else {
+        setBackendStatus("offline");
+      }
+    } catch {
+      setBackendStatus("offline");
+    }
+  }, []);
+
+  const friendlyError = (err) => {
+    const msg = err?.message || "Unexpected request error";
+    if (msg === "Failed to fetch" || err instanceof TypeError) {
+      return `Cannot reach X Intelligence API at ${API}. Wait ~15s if the backend is still loading BERT weights, or run uvicorn without --reload.`;
+    }
+    return msg;
+  };
 
   const syncOpenAlerts = useCallback(async () => {
     try {
@@ -90,8 +113,13 @@ export default function HomePage() {
     } catch {
       // Ignore storage failures
     }
+    checkBackendHealth();
     syncOpenAlerts();
-  }, [syncOpenAlerts]);
+    const timer = setInterval(() => {
+      checkBackendHealth();
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [checkBackendHealth, syncOpenAlerts]);
 
   const handleAuthSuccess = (token, userObj) => {
     setAuthToken(token);
@@ -210,8 +238,10 @@ export default function HomePage() {
         }
       }, 100);
     } catch (err) {
-      setError(err.message);
-      setStatusAnnouncement(`Analysis error: ${err.message}`);
+      const msg = friendlyError(err);
+      setError(msg);
+      checkBackendHealth();
+      setStatusAnnouncement(`Analysis error: ${msg}`);
     } finally {
       setLoading(false);
     }
@@ -241,8 +271,10 @@ export default function HomePage() {
       syncOpenAlerts();
       setStatusAnnouncement(`Sample analyzed: ${data.sentiment} sentiment.`);
     } catch (err) {
-      setError(err.message);
-      setStatusAnnouncement(`Analysis error: ${err.message}`);
+      const msg = friendlyError(err);
+      setError(msg);
+      checkBackendHealth();
+      setStatusAnnouncement(`Analysis error: ${msg}`);
     } finally {
       setLoading(false);
     }
@@ -295,10 +327,36 @@ export default function HomePage() {
 
           {/* Model Status & Workspace Account Badge */}
           <div className="flex items-center gap-2.5 text-xs flex-wrap">
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#151C25] border border-[#202A36] text-[#8899A6] font-mono text-[11px]">
-              <span className="h-2 w-2 rounded-full bg-[#16A36A] animate-pulse" aria-hidden="true" />
-              <span>Stage-C++ · ECE 0.040 Calibrated</span>
-            </div>
+            <button
+              type="button"
+              onClick={checkBackendHealth}
+              title={`API target: ${API} (click to refresh status)`}
+              className={`flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#151C25] border text-[11px] font-mono transition-all ${
+                backendStatus === "ready"
+                  ? "border-[#202A36] text-[#8899A6]"
+                  : backendStatus === "checking"
+                  ? "border-yellow-500/40 text-yellow-300"
+                  : "border-[#D65353]/50 text-[#D65353]"
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  backendStatus === "ready"
+                    ? "bg-[#16A36A] animate-pulse"
+                    : backendStatus === "checking"
+                    ? "bg-yellow-400 animate-pulse"
+                    : "bg-[#D65353]"
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {backendStatus === "ready"
+                  ? "Stage-C++ · ECE 0.040 Ready"
+                  : backendStatus === "checking"
+                  ? "Backend Warming Up…"
+                  : "Backend Unreachable (Retry)"}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveMainTab("workspace")}
@@ -312,15 +370,15 @@ export default function HomePage() {
         {/* ── Enterprise Nav Tabs ── */}
         <nav
           aria-label="Primary workspace navigation"
-          className="max-w-6xl mx-auto px-4 flex items-center gap-1 overflow-x-auto text-xs font-medium border-t border-[#202A36] pt-1"
+          className="max-w-6xl mx-auto px-4 flex items-center flex-wrap gap-1 text-xs font-medium border-t border-[#202A36] pt-1"
         >
           {[
-            { id: "realtime", label: "Live Post & Conversation Analysis", icon: Zap },
-            { id: "topic", label: "Topic & Keyword Monitor", icon: Globe2 },
-            { id: "batch", label: "Batch & CSV Data Hub", icon: Upload },
-            { id: "copilot", label: "AI Recommendations & Copilot", icon: Bot },
-            { id: "benchmark", label: "A/B Brand Compare", icon: Scale },
-            { id: "workspace", label: "Workspace History & Alerts", icon: History, badge: openAlertsCount },
+            { id: "realtime", label: "Live & Thread Analysis", icon: Zap },
+            { id: "topic", label: "Topic Monitor", icon: Globe2 },
+            { id: "batch", label: "Batch & CSV Hub", icon: Upload },
+            { id: "copilot", label: "AI Copilot", icon: Bot },
+            { id: "benchmark", label: "A/B Compare", icon: Scale },
+            { id: "workspace", label: "Workspace & Alerts", icon: History, badge: openAlertsCount },
           ].map((tab) => {
             const Icon = tab.icon;
             const isActive = activeMainTab === tab.id;
@@ -330,7 +388,7 @@ export default function HomePage() {
                 type="button"
                 aria-current={isActive ? "page" : undefined}
                 onClick={() => setActiveMainTab(tab.id)}
-                className={`flex items-center gap-2 py-2.5 px-4 border-b-2 transition-all whitespace-nowrap ${
+                className={`flex items-center gap-1.5 py-2.5 px-3 border-b-2 transition-all whitespace-nowrap ${
                   isActive
                     ? "border-[#1D9BF0] text-[#1D9BF0] font-semibold"
                     : "border-transparent text-[#71767B] hover:text-[#F7F9F9]"
