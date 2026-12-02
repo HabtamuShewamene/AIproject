@@ -202,7 +202,7 @@ export default function BenchmarkView() {
                 </div>
 
                 <p className="text-xs text-[#8899A6] italic border-l-2 border-[#202A36] pl-2.5">
-                  "{opt.text}"
+                  {`"${opt.text}"`}
                 </p>
 
                 {opt.triage && (

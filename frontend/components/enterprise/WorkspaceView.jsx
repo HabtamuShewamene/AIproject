@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import {
   History,
   Bell,
@@ -38,6 +38,13 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
   const [loading, setLoading] = useState(false);
   const [statusMessage, setStatusMessage] = useState(null);
 
+  const onAuthSuccessRef = useRef(onAuthSuccess);
+  const onLogoutRef = useRef(onLogout);
+  useEffect(() => {
+    onAuthSuccessRef.current = onAuthSuccess;
+    onLogoutRef.current = onLogout;
+  }, [onAuthSuccess, onLogout]);
+
   const fetchWorkspaceData = useCallback(async () => {
     setLoading(true);
     try {
@@ -66,9 +73,9 @@ export default function WorkspaceView({ authToken, user, onAuthSuccess, onLogout
         if (meRes.ok) {
           const freshUser = await meRes.json();
           setProfileName(freshUser.full_name || "");
-          onAuthSuccess(authToken, freshUser);
+          onAuthSuccessRef.current(authToken, freshUser);
         } else if (meRes.status === 401) {
-          onLogout();
+          onLogoutRef.current();
         }
         if (sesRes.ok) {
           setSessions((await sesRes.json()).sessions || []);

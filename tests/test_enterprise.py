@@ -102,6 +102,7 @@ def test_copilot_chat_endpoint_returns_reply():
     assert "Dear Valued Customer" in data["reply"]
 
 
+@pytest.mark.requires_model
 def test_benchmark_endpoint_evaluates_differential():
     response = client.post(
         "/api/v1/enterprise/benchmark",

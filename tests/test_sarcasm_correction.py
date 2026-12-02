@@ -5,6 +5,8 @@ Verifies that the sarcasm correction layer overrides BERT's surface-positive
 predictions when clear sarcasm signals are present, and does NOT flip genuine
 positive sentiment.
 """
+import pytest
+
 from app.sentiment_rules import contains_sarcasm, sarcasm_score, SARCASM_PATTERNS
 from app.explainability import extract_sarcasm_evidence
 
@@ -155,6 +157,7 @@ class TestPatternsCoverage:
         )
 
 
+@pytest.mark.requires_model
 def test_mixed_sentiment_clause_and_api_contract():
     from app.main import enhanced_sentiment_analysis
     from app.sentiment_rules import detect_mixed_sentiment
@@ -173,6 +176,7 @@ def test_mixed_sentiment_clause_and_api_contract():
     assert api_res["evidence"]["mixed_sentiment"]["is_mixed"] is True
 
 
+@pytest.mark.requires_model
 def test_scare_quote_irony_flips_negative():
     from app.main import enhanced_sentiment_analysis
 

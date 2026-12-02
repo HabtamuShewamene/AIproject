@@ -23,6 +23,7 @@ GUARANTEED_CONTRACT_KEYS = {
 EXPECTED_PROBABILITY_CLASSES = {"negative", "neutral", "positive"}
 
 
+@pytest.mark.requires_model
 def test_predict_sentiment_returns_all_contract_keys():
     result = predict_sentiment("The quick brown fox jumps over the lazy dog.")
 
@@ -30,6 +31,7 @@ def test_predict_sentiment_returns_all_contract_keys():
     assert not missing_keys, f"Missing guaranteed contract keys: {missing_keys}"
 
 
+@pytest.mark.requires_model
 def test_predict_sentiment_types():
     result = predict_sentiment("The service was exceptionally helpful and prompt.")
 
@@ -48,6 +50,7 @@ def test_predict_sentiment_types():
 
 
 
+@pytest.mark.requires_model
 def test_probabilities_sum_to_one_and_have_correct_classes():
     result = predict_sentiment("We had a wonderful vacation at the beach.")
 
@@ -58,6 +61,7 @@ def test_probabilities_sum_to_one_and_have_correct_classes():
     assert 0.99 <= prob_sum <= 1.01, f"Probabilities should sum to ~1.0, got {prob_sum}"
 
 
+@pytest.mark.requires_model
 def test_model_version_is_non_empty_and_valid():
     result = predict_sentiment("Standard factual sentence for version checking.")
 
@@ -95,6 +99,7 @@ def test_sub_minimum_length_returns_too_short():
     assert "at least 3 characters" in result.get("detail", "")
 
 
+@pytest.mark.requires_model
 def test_overlong_input_is_truncated_and_flagged():
     long_text = ("Good morning! " * 200).strip()  # 2799 characters, exceeds MAX_INPUT_CHARS (2000)
 
@@ -150,6 +155,7 @@ def test_high_confidence_clears_abstention(monkeypatch):
 # Language & Translation Status Tests
 # ---------------------------------------------------------------------------
 
+@pytest.mark.requires_model
 def test_english_language_status():
     result = predict_sentiment("The customer service representative resolved our dispute quickly.")
 
@@ -158,6 +164,7 @@ def test_english_language_status():
     assert result["processing_status"] == "ok"
 
 
+@pytest.mark.requires_model
 def test_translated_language_status(monkeypatch):
     import app.predictor as predictor
 
@@ -176,6 +183,7 @@ def test_translated_language_status(monkeypatch):
     assert result["processing_status"] == "ok"
 
 
+@pytest.mark.requires_model
 def test_translation_failure_is_explicitly_flagged(monkeypatch):
     import app.predictor as predictor
 
@@ -197,6 +205,7 @@ def test_translation_failure_is_explicitly_flagged(monkeypatch):
 # Edge Cases: Negation, Sarcasm & Emojis
 # ---------------------------------------------------------------------------
 
+@pytest.mark.requires_model
 def test_negation_inversion_to_negative():
     result = predict_sentiment("The hotel room was not clean and definitely not quiet.")
 
@@ -204,6 +213,7 @@ def test_negation_inversion_to_negative():
     assert result["confidence"] > 0.50
 
 
+@pytest.mark.requires_model
 def test_negation_inversion_to_positive():
     result = predict_sentiment("I cannot say anything bad about this restaurant, it was flawless.")
 
@@ -211,6 +221,7 @@ def test_negation_inversion_to_positive():
     assert result["confidence"] > 0.50
 
 
+@pytest.mark.requires_model
 def test_sarcasm_social_media_sample():
     # Sarcastic text with conflicting positive words ("wonderful", "dreamed") and negative context
     # correctly triggers either negative or uncertain abstention (never an erroneous high-confidence positive).
@@ -221,6 +232,7 @@ def test_sarcasm_social_media_sample():
 
 
 
+@pytest.mark.requires_model
 def test_positive_emoji_sentiment():
     result = predict_sentiment("This brand new feature is so amazingly cool! 😍🎉🔥")
 
@@ -228,6 +240,7 @@ def test_positive_emoji_sentiment():
     assert result["confidence"] > 0.80
 
 
+@pytest.mark.requires_model
 def test_negative_emoji_sentiment():
     result = predict_sentiment("Completely broken app, crashed five times in ten minutes 😡💔")
 
@@ -239,6 +252,7 @@ def test_negative_emoji_sentiment():
 # Multilingual & Non-English Tests
 # ---------------------------------------------------------------------------
 
+@pytest.mark.requires_model
 def test_amharic_positive_sentence(monkeypatch):
     import app.predictor as predictor
 
@@ -257,6 +271,7 @@ def test_amharic_positive_sentence(monkeypatch):
     assert result["confidence"] > 0.80
 
 
+@pytest.mark.requires_model
 def test_arabic_positive_sentence(monkeypatch):
     import app.predictor as predictor
 
@@ -273,6 +288,7 @@ def test_arabic_positive_sentence(monkeypatch):
     assert result["sentiment"] == "positive"
 
 
+@pytest.mark.requires_model
 def test_code_switching_mixed_language(monkeypatch):
     import app.predictor as predictor
 

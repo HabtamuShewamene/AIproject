@@ -110,6 +110,7 @@ def test_accessibility_aria_labels_all_sentiments_covered():
 # Prediction Response Includes ARIA Metadata (Phase 6 Integration)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.requires_model
 def test_predict_response_includes_aria_field():
     response = client.post(
         "/api/v1/predict",
@@ -124,6 +125,7 @@ def test_predict_response_includes_aria_field():
     assert data["aria"]["focus_target"] == "#results-section"
 
 
+@pytest.mark.requires_model
 def test_predict_response_aria_language_matches_detected_language():
     response = client.post(
         "/api/v1/predict",
@@ -134,6 +136,7 @@ def test_predict_response_aria_language_matches_detected_language():
     assert data["aria"]["content_language"] == data["language"]
 
 
+@pytest.mark.requires_model
 def test_predict_explain_includes_evidence_and_aria():
     response = client.post(
         "/api/v1/predict/explain",

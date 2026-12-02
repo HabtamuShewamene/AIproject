@@ -14,7 +14,7 @@ COPY app ./app
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir .
 
-COPY models/bert_sentiment ./models/bert_sentiment
+COPY models/ ./models/
 
 RUN useradd --create-home --shell /bin/bash appuser \
     && mkdir -p /app/data \

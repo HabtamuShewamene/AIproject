@@ -33,6 +33,8 @@ from typing import Any, Dict, List, Tuple
 
 import pytest
 
+pytestmark = pytest.mark.requires_model
+
 # Allow running standalone
 ROOT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT_DIR))

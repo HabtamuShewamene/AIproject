@@ -47,6 +47,7 @@ credentials/
 *.bak
 *.backup
 *.zip
+data/backups/
 
 frontend/node_modules/
 frontend/.next

@@ -8,6 +8,7 @@ from app.main import app
 client = TestClient(app)
 
 
+@pytest.mark.requires_model
 def test_v1_predict_endpoint_success():
     response = client.post(
         "/api/v1/predict",
@@ -24,6 +25,7 @@ def test_v1_predict_endpoint_success():
     assert "X-Response-Time-Ms" in response.headers
 
 
+@pytest.mark.requires_model
 def test_v1_predict_batch_endpoint_success():
     batch_texts = [
         "I absolutely adore this application!",
@@ -99,6 +101,7 @@ def test_v1_social_tweet_not_found_returns_404(monkeypatch):
     assert "could not be retrieved" in response.json()["detail"]
 
 
+@pytest.mark.requires_model
 def test_v1_social_tweet_success(monkeypatch):
     import app.twitter_client as twitter_client
 
@@ -193,6 +196,7 @@ def test_v1_social_topic_not_found_returns_404(monkeypatch):
     assert "No tweets found matching query" in response.json()["detail"]
 
 
+@pytest.mark.requires_model
 def test_v1_social_topic_success(monkeypatch):
     import app.twitter_client as twitter_client
 

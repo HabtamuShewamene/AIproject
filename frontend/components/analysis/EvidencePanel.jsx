@@ -193,7 +193,7 @@ export default function EvidencePanel({ evidence }) {
                     key={p}
                     className="px-2 py-0.5 rounded-full text-[10px] bg-[#fb923c]/10 border border-[#fb923c]/20 text-[#fb923c]"
                   >
-                    "{p}"
+                    {`"${p}"`}
                   </span>
                 ))}
               </div>

@@ -1,0 +1,3 @@
+# Keeps the models directory present in clean checkouts for container builds.
+# Trained model weights (models/bert_sentiment/) are gitignored and either
+# copied during build when present or mounted at /app/models/bert_sentiment.

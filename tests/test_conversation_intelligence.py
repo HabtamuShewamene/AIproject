@@ -43,6 +43,7 @@ def test_factory_fallback():
     assert hasattr(default_prov, "fetch_conversation")
 
 
+@pytest.mark.requires_model
 def test_analyze_conversation_thread_pipeline():
     url = "https://x.com/techcorp/status/1827364591029384756"
     report = analyze_conversation_thread(url=url, max_replies=10, provider_name="synthetic")
@@ -84,6 +85,7 @@ def test_analyze_conversation_thread_pipeline():
     assert prov["coverage_percentage"] > 0.0
 
 
+@pytest.mark.requires_model
 def test_api_v1_social_thread_endpoint_success():
     payload = {
         "url": "https://x.com/techcorp/status/1827364591029384756",

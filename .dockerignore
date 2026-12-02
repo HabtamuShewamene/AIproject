@@ -6,6 +6,7 @@ __pycache__
 *.pyc
 data/*.csv
 data/*.db*
+models/*.pkl
 models/bert_sentiment_stage_b
 models/stage_*
 frontend/node_modules
